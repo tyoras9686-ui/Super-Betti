@@ -1,0 +1,277 @@
+import { useEffect, useState } from 'react'
+import { X } from 'lucide-react'
+import { LANGUAGES, t } from '../i18n'
+
+export function AccountModal({
+  open,
+  lang,
+  user,
+  hasToken,
+  api,
+  onClose,
+  onAuthSuccess,
+  onLogout,
+  onProfileUpdated,
+  onToast,
+}) {
+  const [tab, setTab] = useState(hasToken ? 'profile' : 'login')
+  const [loginForm, setLoginForm] = useState({ identifier: '', password: '' })
+  const [regForm, setRegForm] = useState({
+    username: '',
+    displayName: '',
+    email: '',
+    phone: '',
+    password: '',
+    preferredLang: lang,
+  })
+  const [profileForm, setProfileForm] = useState({
+    displayName: user?.displayName || '',
+    bio: user?.bio || '',
+    preferredLang: user?.preferredLang || lang,
+  })
+  const [history, setHistory] = useState(null)
+
+  useEffect(() => {
+    if (!open) return
+    setProfileForm({
+      displayName: user?.displayName || '',
+      bio: user?.bio || '',
+      preferredLang: user?.preferredLang || lang,
+    })
+    if (tab === 'history') {
+      api('/api/me/history').then(setHistory).catch(() => {})
+    }
+  }, [open, tab, user?.id])
+
+  if (!open) return null
+
+  async function submitLogin(e) {
+    e.preventDefault()
+    try {
+      const res = await api('/api/auth/login', { method: 'POST', body: loginForm })
+      onAuthSuccess(res)
+      onClose()
+      onToast(`Welcome back, ${res.user.displayName}`)
+    } catch (err) {
+      onToast(err.message, true)
+    }
+  }
+
+  async function submitRegister(e) {
+    e.preventDefault()
+    try {
+      const res = await api('/api/auth/register', { method: 'POST', body: regForm })
+      onAuthSuccess(res)
+      onClose()
+      onToast(`Account created! +Ṁ2,500 bonus`)
+    } catch (err) {
+      onToast(err.message, true)
+    }
+  }
+
+  async function submitProfile(e) {
+    e.preventDefault()
+    try {
+      const res = await api('/api/me/profile', { method: 'PATCH', body: profileForm })
+      onProfileUpdated(res.user)
+      onToast('Profile saved')
+      onClose()
+    } catch (err) {
+      onToast(err.message, true)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+      <div className="w-full max-w-lg rounded-2xl border border-ink-200 bg-canvas-0 p-5 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-ink-100 pb-3">
+          <div className="flex gap-2">
+            {['profile', 'history', 'login', 'register'].map((key) => (
+              <button
+                key={key}
+                onClick={() => setTab(key)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  tab === key ? 'bg-primary-600 text-white' : 'bg-ink-100 text-ink-700'
+                }`}
+              >
+                {key === 'profile'
+                  ? t(lang, 'profile')
+                  : key === 'history'
+                  ? t(lang, 'history')
+                  : key === 'login'
+                  ? t(lang, 'signIn')
+                  : t(lang, 'signUp')}
+              </button>
+            ))}
+          </div>
+          <button onClick={onClose} className="rounded-lg p-1 text-ink-500 hover:bg-ink-100">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {tab === 'profile' && (
+          <form onSubmit={submitProfile} className="mt-4 space-y-3">
+            <div className="flex items-center justify-between rounded-xl bg-canvas-50 p-3 text-xs">
+              <div>
+                <div className="font-bold text-ink-900">@{user?.username}</div>
+                <div className="text-ink-500">
+                  Wagered Ṁ{Math.round(user?.totalWagered || 0)} • Won Ṁ{Math.round(user?.totalWon || 0)}
+                </div>
+              </div>
+              <div className="font-mono text-base font-bold text-yes-600">
+                Ṁ{Math.floor(user?.balance || 0).toLocaleString('en-IN')}
+              </div>
+            </div>
+
+            <input
+              value={profileForm.displayName}
+              onChange={(e) => setProfileForm((p) => ({ ...p, displayName: e.target.value }))}
+              placeholder="Display Name"
+              className="w-full rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
+            />
+            <input
+              value={profileForm.bio}
+              onChange={(e) => setProfileForm((p) => ({ ...p, bio: e.target.value }))}
+              placeholder="Short bio"
+              className="w-full rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
+            />
+            <select
+              value={profileForm.preferredLang}
+              onChange={(e) => setProfileForm((p) => ({ ...p, preferredLang: e.target.value }))}
+              className="w-full rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
+            >
+              {LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                className="flex-1 rounded-xl bg-primary-600 py-2.5 text-sm font-bold text-white hover:bg-primary-700"
+              >
+                Save Profile
+              </button>
+              {hasToken && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onLogout()
+                    onClose()
+                  }}
+                  className="rounded-xl border border-no-500/40 px-4 py-2.5 text-xs font-semibold text-no-600"
+                >
+                  {t(lang, 'signOut')}
+                </button>
+              )}
+            </div>
+          </form>
+        )}
+
+        {tab === 'login' && (
+          <form onSubmit={submitLogin} className="mt-4 space-y-3">
+            <input
+              required
+              placeholder="Username, Email, or Phone"
+              value={loginForm.identifier}
+              onChange={(e) => setLoginForm((p) => ({ ...p, identifier: e.target.value }))}
+              className="w-full rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2.5 text-sm text-ink-900"
+            />
+            <input
+              required
+              type="password"
+              placeholder="Password"
+              value={loginForm.password}
+              onChange={(e) => setLoginForm((p) => ({ ...p, password: e.target.value }))}
+              className="w-full rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2.5 text-sm text-ink-900"
+            />
+            <button
+              type="submit"
+              className="w-full rounded-xl bg-primary-600 py-2.5 text-sm font-bold text-white hover:bg-primary-700"
+            >
+              {t(lang, 'signIn')}
+            </button>
+          </form>
+        )}
+
+        {tab === 'register' && (
+          <form onSubmit={submitRegister} className="mt-4 space-y-2.5">
+            <input
+              required
+              placeholder="Username (e.g. rohan_cricket)"
+              value={regForm.username}
+              onChange={(e) => setRegForm((p) => ({ ...p, username: e.target.value }))}
+              className="w-full rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
+            />
+            <input
+              required
+              placeholder="Full Name"
+              value={regForm.displayName}
+              onChange={(e) => setRegForm((p) => ({ ...p, displayName: e.target.value }))}
+              className="w-full rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="email"
+                placeholder="Email (optional)"
+                value={regForm.email}
+                onChange={(e) => setRegForm((p) => ({ ...p, email: e.target.value }))}
+                className="rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
+              />
+              <input
+                placeholder="Phone (optional)"
+                value={regForm.phone}
+                onChange={(e) => setRegForm((p) => ({ ...p, phone: e.target.value }))}
+                className="rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
+              />
+            </div>
+            <input
+              required
+              type="password"
+              minLength={6}
+              placeholder="Password (min 6 chars)"
+              value={regForm.password}
+              onChange={(e) => setRegForm((p) => ({ ...p, password: e.target.value }))}
+              className="w-full rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
+            />
+            <button
+              type="submit"
+              className="w-full rounded-xl bg-yes-600 py-2.5 text-sm font-bold text-white hover:bg-yes-500"
+            >
+              {t(lang, 'signUp')} (+Ṁ2,500)
+            </button>
+          </form>
+        )}
+
+        {tab === 'history' && (
+          <div className="mt-4 max-h-72 space-y-2 overflow-y-auto text-xs">
+            {!history ? (
+              <div className="text-ink-500">Loading...</div>
+            ) : (
+              <>
+                {history.games.map((g) => (
+                  <div key={g.id} className="flex justify-between rounded-lg bg-canvas-50 px-3 py-2">
+                    <span className="font-semibold uppercase text-ink-800">{g.game_type}</span>
+                    <span className="font-mono">
+                      Ṁ{g.stake} → <strong className={g.payout > 0 ? 'text-yes-600' : 'text-ink-500'}>Ṁ{g.payout}</strong>
+                    </span>
+                  </div>
+                ))}
+                {history.bets.map((b) => (
+                  <div key={b.id} className="flex justify-between rounded-lg bg-canvas-50 px-3 py-2">
+                    <span className="truncate pr-2 text-ink-800">{b.question}</span>
+                    <span className="shrink-0 font-mono font-semibold text-primary-600">
+                      {b.outcome} Ṁ{Math.abs(Math.round(b.amount))}
+                    </span>
+                  </div>
+                ))}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

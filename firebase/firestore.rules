@@ -1,0 +1,219 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Note on Document-Level Read Semantics & PII Separation:
+    //   Cloud Firestore Security Rules evaluate access at the whole-document level
+    //   and cannot filter individual fields on read. Therefore, `users/{uid}`
+    //   MUST contain ONLY non-PII public profile and gaming fields. Any PII
+    //   (email, phone, passwordHash, apiKeyHash) MUST reside exclusively in
+    //   Firebase Authentication or a backend-only collection (denied by default).
+    //
+    // Note on Backend Admin SDK Writes:
+    //   All game settlement, wallet/balance updates, market resolution, and
+    //   leaderboard stats are executed by the trusted backend via Firebase Admin SDK
+    //   (which bypasses Security Rules). Client writes are denied everywhere except
+    //   owner-scoped profile field updates on `users/{uid}`.
+    //
+    // Collection: users
+    // Document ID: {uid} (matches Firebase Auth UID)
+    // Fields:
+    //   - username: string (required, immutable to clients)
+    //   - displayName: string (required, 1..40 chars, owner-updatable)
+    //   - bio: string (optional, 0..160 chars, owner-updatable)
+    //   - avatarUrl: string (optional, "" or http(s):// URL, 0..300 chars, owner-updatable)
+    //   - preferredLang: string (required, one of ['en', 'hi', 'ta', 'te'], owner-updatable)
+    //   - balance: number (required, backend-only, immutable to clients)
+    //   - role: string (required, 'player'|'admin', backend-only, immutable to clients)
+    //   - is_bot: bool (required, backend-only, immutable to clients)
+    //   - totalWagered: number (required, backend-only, immutable to clients)
+    //   - totalWon: number (required, backend-only, immutable to clients)
+    //   - lastRefillAt: number|timestamp (optional, backend-only, immutable to clients)
+    //   - sessionStartedAt: number|timestamp (optional, backend-only, immutable to clients)
+    //   - createdAt: number|timestamp (required, backend-only, immutable to clients)
+    //
+    // Collection: markets
+    // Document ID: {marketId}
+    // Fields: id, slug, category, question, description, matchId, poolYes, poolNo,
+    //         p, liquidity, volume, isResolved, resolution, resolutionProb,
+    //         closeTime, createdAt (public read; backend Admin SDK write only)
+    //
+    // Collection: cricket_matches
+    // Document ID: {matchId}
+    // Fields: id, title, league, teamA, teamB, teamAShort, teamBShort, venue,
+    //         status, scoreA, wicketsA, ballsA, scoreB, wicketsB, ballsB,
+    //         innings, battingTeam, target, fairWinProbA, lastBallEvent, updatedAt
+    //         (public read; backend Admin SDK write only)
+    //
+    // Collection: bets
+    // Document ID: {betId}
+    // Fields: id, marketId (non-empty string for public market bets), userId,
+    //         outcome, amount, remainingAmount, shares, probBefore, probAfter,
+    //         limitProb, isFilled, isCancelled, isRedemption, createdAt
+    //         (authenticated read for own bets or public market bets; backend write only)
+    //
+    // Collection: game_rounds
+    // Document ID: {roundId}
+    // Fields: id, gameType, userId, stake, payout, multiplier, riskMode,
+    //         serverSeedHash, serverSeed, clientSeed, nonce, detailsJson, createdAt
+    //         (authenticated read by owner userId == request.auth.uid; backend write only)
+    //
+    // Collection: txns
+    // Document ID: {txnId}
+    // Fields: id, fromId, toId, amount, category, metaJson, createdAt
+    //         (authenticated read where fromId or toId == request.auth.uid; backend write only)
+    //
+    // Collection: strategy_config
+    // Document ID: {key}
+    // Fields: key, value (backend/Admin SDK only; all client read/write denied)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string
+        && request.resource.data[field].size() >= minLen
+        && request.resource.data[field].size() <= maxLen;
+    }
+
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data)
+        || (request.resource.data[field] is string
+            && request.resource.data[field].size() >= minLen
+            && request.resource.data[field].size() <= maxLen);
+    }
+
+    function isValidUrl(url) {
+      return url is string
+        && (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidLanguage(lang) {
+      return lang is string && lang in ['en', 'hi', 'ta', 'te'];
+    }
+
+    function isValidAvatarUrl() {
+      return !('avatarUrl' in request.resource.data)
+        || (request.resource.data.avatarUrl is string
+            && request.resource.data.avatarUrl.size() <= 300
+            && (request.resource.data.avatarUrl == ''
+                || isValidUrl(request.resource.data.avatarUrl)));
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUserProfileUpdate() {
+      let allowedUpdateFields = ['displayName', 'bio', 'preferredLang', 'avatarUrl'];
+      let protectedFields = [
+        'uid',
+        'id',
+        'username',
+        'balance',
+        'role',
+        'is_bot',
+        'totalWagered',
+        'totalWon',
+        'lastRefillAt',
+        'sessionStartedAt',
+        'createdAt'
+      ];
+
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(allowedUpdateFields)
+        && areImmutableFieldsUnchanged(protectedFields)
+        && hasRequiredFields(['displayName', 'preferredLang'])
+        && validStringLength('displayName', 1, 40)
+        && isValidOptionalString('bio', 0, 160)
+        && isValidLanguage(request.resource.data.preferredLang)
+        && isValidAvatarUrl();
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Public profile & balance display; owner may only edit safe profile fields.
+    // IMPORTANT: Keep PII (email/phone) out of this collection because Firestore
+    // grants whole-document reads.
+    match /users/{uid} {
+      allow read: if true;
+      allow create: if false;
+      allow update: if isOwner(uid) && isValidUserProfileUpdate();
+      allow delete: if false;
+    }
+
+    // Prediction markets are publicly readable; mutated only via backend Admin SDK.
+    match /markets/{marketId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Live & upcoming cricket match scorecards are publicly readable; backend write only.
+    match /cricket_matches/{matchId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Authenticated users can read their own bets or public market bets (linked to a marketId).
+    match /bets/{betId} {
+      allow read: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        (resource.data.marketId is string && resource.data.marketId != '')
+      );
+      allow write: if false;
+    }
+
+    // Authenticated users can read only their own arcade/game rounds.
+    match /game_rounds/{roundId} {
+      allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      allow write: if false;
+    }
+
+    // Authenticated users can read only ledger transactions where they are sender or recipient.
+    match /txns/{txnId} {
+      allow read: if isAuthenticated() && (
+        resource.data.fromId == request.auth.uid ||
+        resource.data.toId == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    // House edge, bot parameters, and stake limits are strictly backend/Admin SDK only.
+    match /strategy_config/{key} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

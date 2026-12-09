@@ -1,0 +1,879 @@
+import crypto from 'node:crypto'
+import http from 'node:http'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import express from 'express'
+import { WebSocketServer } from 'ws'
+import { AviatorEngine } from './aviator-service.mjs'
+import { getUserHistory, loginUser, registerUser, updateProfile } from './auth.mjs'
+import { BotWorkerService } from './bots.mjs'
+import {
+  advanceCricketBall,
+  listCricketMatches,
+  spawnFreshLiveCricketMatch,
+} from './cricket.mjs'
+import { createDatabase, hashApiKey, seedDatabase, withTransaction } from './db.mjs'
+import { FirebaseBackendAdapter } from './firebase-backend.mjs'
+import {
+  fairUniform,
+  generateMinesBoard,
+  generateServerSeed,
+  getMinesMultiplier,
+  getSpinWheelConfig,
+  hashSeed,
+  rollSpinWheel,
+  simulateBankrollStrategy,
+} from './games.mjs'
+import {
+  createPredictionMarket,
+  getMarketDetail,
+  listMarkets,
+  placeMarketBet,
+  resolvePredictionMarket,
+  sellMarketShares,
+} from './market-service.mjs'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const DIST_DIR = path.join(__dirname, '..', 'dist')
+const PUBLIC_DIR = path.join(__dirname, '..', 'public')
+
+export function createArenaApp({
+  dbPath,
+  enableBackgroundWorkers = true,
+} = {}) {
+  const db = createDatabase(dbPath)
+  const { botKeys } = seedDatabase(db)
+
+  const app = express()
+  app.use(express.json())
+  app.use(express.static(DIST_DIR))
+  app.use(express.static(PUBLIC_DIR))
+
+  const server = http.createServer(app)
+  const wss = new WebSocketServer({ server, path: '/ws' })
+
+  const broadcast = (type, payload) => {
+    const msg = JSON.stringify({ type, payload, ts: Date.now() })
+    for (const client of wss.clients) {
+      if (client.readyState === 1) {
+        client.send(msg)
+      }
+    }
+  }
+
+  const getConfig = () => {
+    const rows = db.prepare('SELECT key, value FROM strategy_config').all()
+    return Object.fromEntries(rows.map((r) => [r.key, r.value]))
+  }
+
+  const aviator = new AviatorEngine(db, broadcast, getConfig)
+  const bots = new BotWorkerService({ db, aviator, broadcast, getConfig })
+  const firebaseBackend = new FirebaseBackendAdapter()
+  const activeMinesGames = new Map() // userId -> active board state
+
+  if (enableBackgroundWorkers) {
+    aviator.start()
+    bots.start()
+  }
+
+  wss.on('connection', (ws) => {
+    ws.send(
+      JSON.stringify({
+        type: 'init',
+        payload: { aviator: aviator.getPublicState() },
+        ts: Date.now(),
+      })
+    )
+  })
+
+  // Auth helper: supports Bearer <sessionToken>, Key <apiKey>, or X-User-Id (for quick local testing)
+  function resolveAuthUser(req) {
+    const authHeader = req.get('Authorization')
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice(7).trim()
+      const session = db
+        .prepare('SELECT user_id, expires_at FROM sessions WHERE token = ?')
+        .get(token)
+      if (!session || session.expires_at < Date.now()) return null
+      return db.prepare('SELECT * FROM users WHERE id = ?').get(session.user_id) || null
+    }
+    if (authHeader && authHeader.startsWith('Key ')) {
+      const rawKey = authHeader.slice(4).trim()
+      const keyHash = hashApiKey(rawKey)
+      const user = db.prepare('SELECT * FROM users WHERE api_key_hash = ?').get(keyHash)
+      if (!user) return null
+      return user
+    }
+    const uid = req.get('X-User-Id') || 'player-you'
+    return db.prepare('SELECT * FROM users WHERE id = ?').get(uid) || null
+  }
+
+  function requireUser(req, res) {
+    const user = resolveAuthUser(req)
+    if (!user) {
+      res.status(401).json({ error: 'Unauthorized user or invalid API key' })
+      return null
+    }
+    return user
+  }
+
+  function formatPublicUser(u) {
+    if (!u) return null
+    return {
+      id: u.id,
+      username: u.username,
+      displayName: u.display_name,
+      email: u.email || null,
+      phone: u.phone || null,
+      bio: u.bio || '',
+      avatarUrl: u.avatar_url || '',
+      preferredLang: u.preferred_lang || 'en',
+      balance: Math.round(u.balance * 100) / 100,
+      role: u.role,
+      totalWagered: Math.round((u.total_wagered ?? 0) * 100) / 100,
+      totalWon: Math.round((u.total_won ?? 0) * 100) / 100,
+      lastRefillAt: u.last_refill_at,
+      sessionStartedAt: u.session_started_at,
+    }
+  }
+
+  app.get('/healthz', (_req, res) => {
+    res.json({ ok: true, mode: 'PLAY_ONLY_NO_KYC_INDIA', firebase: firebaseBackend.getStatus() })
+  })
+
+  // --- Accounts & Auth Endpoints ---
+  app.post('/api/auth/register', (req, res) => {
+    try {
+      const result = registerUser(db, req.body || {})
+      res.status(201).json({
+        user: formatPublicUser(result.user),
+        token: result.token,
+        expiresAt: result.expiresAt,
+      })
+    } catch (err) {
+      res.status(400).json({ error: err.message })
+    }
+  })
+
+  app.post('/api/auth/login', (req, res) => {
+    try {
+      const result = loginUser(db, req.body || {})
+      res.json({
+        user: formatPublicUser(result.user),
+        token: result.token,
+        expiresAt: result.expiresAt,
+      })
+    } catch (err) {
+      res.status(401).json({ error: err.message })
+    }
+  })
+
+  app.post('/api/auth/logout', (req, res) => {
+    const authHeader = req.get('Authorization')
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      db.prepare('DELETE FROM sessions WHERE token = ?').run(authHeader.slice(7).trim())
+    }
+    res.json({ ok: true })
+  })
+
+  app.patch('/api/me/profile', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    try {
+      const updated = updateProfile(db, user.id, req.body || {})
+      res.json({ user: formatPublicUser(updated) })
+    } catch (err) {
+      res.status(400).json({ error: err.message })
+    }
+  })
+
+  app.get('/api/me/history', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    res.json(getUserHistory(db, user.id))
+  })
+
+  app.get('/api/firebase/status', (_req, res) => {
+    res.json(firebaseBackend.getStatus())
+  })
+
+  // --- User & Compliance Refill Endpoints ---
+  app.get('/api/me', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const positions = db
+      .prepare(
+        `SELECT p.*, m.question, m.category, m.is_resolved, m.resolution
+         FROM positions p
+         JOIN markets m ON m.id = p.market_id
+         WHERE p.user_id = ? AND (p.yes_shares > 0.01 OR p.no_shares > 0.01 OR p.payout > 0)`
+      )
+      .all(user.id)
+    res.json({
+      user: formatPublicUser(user),
+      positions,
+      config: getConfig(),
+    })
+  })
+
+  app.get('/api/users', (_req, res) => {
+    const users = db
+      .prepare('SELECT * FROM users ORDER BY is_bot ASC, balance DESC')
+      .all()
+      .map(formatPublicUser)
+    res.json({ users })
+  })
+
+  app.post('/api/me/refill', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const cfg = getConfig()
+    const refillAmount = Number(cfg.daily_refill_amount ?? 1000)
+    if (user.balance >= 500) {
+      return res.status(400).json({
+        error: 'Free Mind Refill is available when your Curiosity Coins drop below 500 CC.',
+      })
+    }
+    const now = Date.now()
+    withTransaction(db, () => {
+      db.prepare('UPDATE users SET balance = balance + ?, last_refill_at = ? WHERE id = ?').run(
+        refillAmount,
+        now,
+        user.id
+      )
+      db.prepare(
+        `INSERT INTO txns (id, from_id, to_id, amount, category, meta_json, created_at)
+         VALUES (?, 'BANK', ?, ?, 'FREE_MIND_REFILL', '{}', ?)`
+      ).run(`txn-${crypto.randomUUID().slice(0, 8)}`, user.id, refillAmount, now)
+    })
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)
+    res.json({ user: formatPublicUser(updated), added: refillAmount })
+  })
+
+  // --- Prediction Markets (Cricket, Share Market, Mind Curiosity ONLY) ---
+  app.get('/api/markets', (req, res) => {
+    const category = req.query.category ? String(req.query.category) : null
+    res.json({ markets: listMarkets(db, category) })
+  })
+
+  app.get('/api/markets/:id', (req, res) => {
+    const detail = getMarketDetail(db, req.params.id)
+    if (!detail) return res.status(404).json({ error: 'Market not found' })
+    res.json(detail)
+  })
+
+  app.post('/api/markets', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    try {
+      const mkt = createPredictionMarket(db, req.body || {})
+      broadcast('market:created', mkt)
+      res.status(201).json({ market: mkt })
+    } catch (err) {
+      res.status(400).json({ error: err.message })
+    }
+  })
+
+  app.post('/api/markets/:id/bet', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    try {
+      const { outcome, amount, limitProb } = req.body || {}
+      const trade = placeMarketBet(db, {
+        userId: user.id,
+        marketId: req.params.id,
+        outcome,
+        amount,
+        limitProb,
+      })
+      broadcast('market:bet', trade)
+      res.json(trade)
+    } catch (err) {
+      res.status(400).json({ error: err.message })
+    }
+  })
+
+  app.post('/api/markets/:id/sell', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    try {
+      const { outcome, shares } = req.body || {}
+      const result = sellMarketShares(db, {
+        userId: user.id,
+        marketId: req.params.id,
+        outcome,
+        shares,
+      })
+      broadcast('market:bet', result)
+      res.json(result)
+    } catch (err) {
+      res.status(400).json({ error: err.message })
+    }
+  })
+
+  app.post('/api/markets/:id/resolve', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    if (user.role !== 'admin' && !user.is_bot) {
+      return res.status(403).json({ error: 'Admin strategist role required to resolve markets' })
+    }
+    try {
+      const { resolution, resolutionProb } = req.body || {}
+      const result = resolvePredictionMarket(db, {
+        marketId: req.params.id,
+        resolution,
+        resolutionProb,
+      })
+      broadcast('market:resolved', result)
+      res.json(result)
+    } catch (err) {
+      res.status(400).json({ error: err.message })
+    }
+  })
+
+  // --- Cricket Live Match Endpoints ---
+  app.get('/api/cricket/matches', (_req, res) => {
+    res.json({ matches: listCricketMatches(db) })
+  })
+
+  app.post('/api/cricket/matches/:id/ball', (req, res) => {
+    const outcome = req.body?.outcome || null
+    const result = advanceCricketBall(db, req.params.id, outcome)
+    if (!result) return res.status(404).json({ error: 'Live cricket match not found' })
+    broadcast('cricket:update', result)
+    res.json(result)
+  })
+
+  app.post('/api/cricket/matches/spawn', (_req, res) => {
+    const spawned = spawnFreshLiveCricketMatch(db)
+    broadcast('cricket:update', spawned)
+    res.status(201).json(spawned)
+  })
+
+  // --- Spin & Win Endpoints ---
+  app.get('/api/games/spin/config', (req, res) => {
+    const riskMode = String(req.query.riskMode || 'balanced')
+    const cfg = getConfig()
+    res.json(getSpinWheelConfig(riskMode, Number(cfg.spin_house_edge ?? 0.04)))
+  })
+
+  app.post('/api/games/spin/play', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const { stake, riskMode = 'balanced', clientSeed = 'player-seed' } = req.body || {}
+    const cleanStake = Math.round(Number(stake) * 100) / 100
+    const cfg = getConfig()
+    const maxStake = Number(cfg.max_single_stake ?? 5000)
+    if (!Number.isFinite(cleanStake) || cleanStake < 1 || cleanStake > maxStake) {
+      return res.status(400).json({ error: `Stake must be between 1 and ${maxStake} CC` })
+    }
+
+    const serverSeed = generateServerSeed()
+    const serverSeedHash = hashSeed(serverSeed)
+    const nonce = db
+      .prepare("SELECT COUNT(*) as c FROM game_rounds WHERE game_type = 'spin' AND user_id = ?")
+      .get(user.id).c + 1
+    const houseEdge = Number(cfg.spin_house_edge ?? 0.04)
+
+    const roll = rollSpinWheel({
+      riskMode,
+      houseEdge,
+      serverSeed,
+      clientSeed: String(clientSeed),
+      nonce,
+    })
+    const payout = Math.round(cleanStake * roll.segment.multiplier * 100) / 100
+    const now = Date.now()
+    const roundId = `spin-${crypto.randomUUID().slice(0, 8)}`
+
+    try {
+      const updatedUser = withTransaction(db, () => {
+        const fresh = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)
+        if (!fresh || fresh.balance < cleanStake) {
+          throw new Error(`Insufficient Curiosity Coins (balance: ${Math.floor(fresh?.balance ?? 0)} CC)`)
+        }
+        db.prepare(
+          'UPDATE users SET balance = balance - ? + ?, total_wagered = total_wagered + ?, total_won = total_won + ? WHERE id = ?'
+        ).run(cleanStake, payout, cleanStake, payout, user.id)
+
+        db.prepare(
+          `INSERT INTO game_rounds (
+            id, game_type, user_id, stake, payout, multiplier, risk_mode,
+            server_seed_hash, server_seed, client_seed, nonce, details_json, created_at
+          ) VALUES (?, 'spin', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          roundId,
+          user.id,
+          cleanStake,
+          payout,
+          roll.segment.multiplier,
+          roll.config.riskMode,
+          serverSeedHash,
+          serverSeed,
+          String(clientSeed),
+          nonce,
+          JSON.stringify({ segmentIndex: roll.segment.index, label: roll.segment.label }),
+          now
+        )
+
+        db.prepare(
+          `INSERT INTO txns (id, from_id, to_id, amount, category, meta_json, created_at)
+           VALUES (?, ?, 'spin-house', ?, 'SPIN_STAKE', ?, ?)`
+        ).run(`txn-${crypto.randomUUID().slice(0, 8)}`, user.id, cleanStake, JSON.stringify({ roundId }), now)
+
+        if (payout > 0) {
+          db.prepare(
+            `INSERT INTO txns (id, from_id, to_id, amount, category, meta_json, created_at)
+             VALUES (?, 'spin-house', ?, ?, 'SPIN_PAYOUT', ?, ?)`
+          ).run(`txn-${crypto.randomUUID().slice(0, 8)}`, user.id, payout, JSON.stringify({ roundId }), now)
+        }
+
+        return db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)
+      })
+
+      broadcast('game:activity', {
+        game: 'spin',
+        username: user.username,
+        isBot: Boolean(user.is_bot),
+        stake: cleanStake,
+        multiplier: roll.segment.multiplier,
+        payout,
+        riskMode: roll.config.riskMode,
+        createdAt: now,
+      })
+
+      res.json({
+        roundId,
+        segment: roll.segment,
+        stake: cleanStake,
+        payout,
+        netProfit: Math.round((payout - cleanStake) * 100) / 100,
+        user: formatPublicUser(updatedUser),
+        fairness: { serverSeedHash, serverSeed, clientSeed: String(clientSeed), nonce, u: roll.u },
+      })
+    } catch (err) {
+      res.status(400).json({ error: err.message })
+    }
+  })
+
+  // --- Aviator Crash Endpoints ---
+  app.get('/api/games/aviator/state', (_req, res) => {
+    const history = db
+      .prepare(
+        `SELECT details_json, server_seed_hash, server_seed, client_seed, nonce, created_at
+         FROM game_rounds WHERE game_type = 'aviator' ORDER BY created_at DESC LIMIT 30`
+      )
+      .all()
+    const seen = new Set()
+    const recentCrashes = []
+    for (const h of history) {
+      if (seen.has(h.server_seed_hash)) continue
+      seen.add(h.server_seed_hash)
+      try {
+        const d = JSON.parse(h.details_json)
+        if (d.crashPoint != null) {
+          recentCrashes.push({
+            crashPoint: d.crashPoint,
+            serverSeedHash: h.server_seed_hash,
+            nonce: h.nonce,
+          })
+        }
+      } catch {
+        // ignore
+      }
+      if (recentCrashes.length >= 14) break
+    }
+    res.json({ state: aviator.getPublicState(), recentCrashes })
+  })
+
+  app.post('/api/games/aviator/bet', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    try {
+      const { stake, autoCashout, slot = 'main' } = req.body || {}
+      const bet = aviator.placeBet({ userId: user.id, stake, autoCashout, slot })
+      const fresh = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)
+      res.json({ bet, user: formatPublicUser(fresh) })
+    } catch (err) {
+      res.status(400).json({ error: err.message })
+    }
+  })
+
+  app.post('/api/games/aviator/cashout', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    try {
+      const cashed = aviator.cashOut({ userId: user.id, betId: req.body?.betId || null })
+      const fresh = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)
+      res.json({ cashed, user: formatPublicUser(fresh) })
+    } catch (err) {
+      res.status(400).json({ error: err.message })
+    }
+  })
+
+  // --- Mines Endpoints ---
+  app.get('/api/games/mines/state', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const game = activeMinesGames.get(user.id)
+    if (!game) return res.json({ active: null })
+    const stats = getMinesMultiplier(game.minesCount, game.revealed.length, game.houseEdge)
+    res.json({
+      active: {
+        roundId: game.roundId,
+        stake: game.stake,
+        minesCount: game.minesCount,
+        revealed: game.revealed,
+        serverSeedHash: game.serverSeedHash,
+        currentMultiplier: game.revealed.length > 0 ? stats.multiplier : 1.0,
+        nextTileProb: stats.nextTileProb,
+      },
+    })
+  })
+
+  app.post('/api/games/mines/start', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    if (activeMinesGames.has(user.id)) {
+      return res.status(400).json({ error: 'Finish or cash out your current Mines board first.' })
+    }
+    const { stake = 50, minesCount = 3, clientSeed = 'mines-seed' } = req.body || {}
+    const cleanStake = Math.round(Number(stake) * 100) / 100
+    const cleanMines = Math.max(1, Math.min(20, Math.floor(Number(minesCount))))
+    const cfg = getConfig()
+    const houseEdge = Number(cfg.mines_house_edge ?? 0.03)
+    if (!Number.isFinite(cleanStake) || cleanStake < 1) {
+      return res.status(400).json({ error: 'Stake must be at least 1 CC' })
+    }
+
+    const serverSeed = generateServerSeed()
+    const serverSeedHash = hashSeed(serverSeed)
+    const nonce = Date.now()
+    const mines = generateMinesBoard(cleanMines, serverSeed, String(clientSeed), nonce)
+    const roundId = `mines-${crypto.randomUUID().slice(0, 8)}`
+
+    try {
+      const updatedUser = withTransaction(db, () => {
+        const fresh = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)
+        if (!fresh || fresh.balance < cleanStake) {
+          throw new Error(`Insufficient Curiosity Coins (balance: ${Math.floor(fresh?.balance ?? 0)} CC)`)
+        }
+        db.prepare('UPDATE users SET balance = balance - ?, total_wagered = total_wagered + ? WHERE id = ?').run(
+          cleanStake,
+          cleanStake,
+          user.id
+        )
+        return db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)
+      })
+
+      activeMinesGames.set(user.id, {
+        roundId,
+        stake: cleanStake,
+        minesCount: cleanMines,
+        mines,
+        revealed: [],
+        serverSeed,
+        serverSeedHash,
+        clientSeed: String(clientSeed),
+        nonce,
+        houseEdge,
+      })
+
+      const stats = getMinesMultiplier(cleanMines, 0, houseEdge)
+      res.json({
+        roundId,
+        stake: cleanStake,
+        minesCount: cleanMines,
+        revealed: [],
+        currentMultiplier: 1.0,
+        nextTileProb: (25 - cleanMines) / 25,
+        serverSeedHash,
+        user: formatPublicUser(updatedUser),
+        stats,
+      })
+    } catch (err) {
+      res.status(400).json({ error: err.message })
+    }
+  })
+
+  app.post('/api/games/mines/reveal', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const game = activeMinesGames.get(user.id)
+    if (!game) return res.status(400).json({ error: 'No active Mines game' })
+
+    const tile = Number(req.body?.tile)
+    if (!Number.isInteger(tile) || tile < 0 || tile > 24) {
+      return res.status(400).json({ error: 'Tile must be 0..24' })
+    }
+    if (game.revealed.includes(tile)) {
+      return res.status(400).json({ error: 'Tile already revealed' })
+    }
+
+    if (game.mines.has(tile)) {
+      // Hit mine -> busted!
+      activeMinesGames.delete(user.id)
+      db.prepare(
+        `INSERT INTO game_rounds (
+          id, game_type, user_id, stake, payout, multiplier, risk_mode,
+          server_seed_hash, server_seed, client_seed, nonce, details_json, created_at
+        ) VALUES (?, 'mines', ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        game.roundId,
+        user.id,
+        game.stake,
+        `${game.minesCount}-mines`,
+        game.serverSeedHash,
+        game.serverSeed,
+        game.clientSeed,
+        game.nonce,
+        JSON.stringify({ mines: Array.from(game.mines), revealed: game.revealed }),
+        Date.now()
+      )
+      return res.json({
+        status: 'BUSTED',
+        hitTile: tile,
+        mines: Array.from(game.mines),
+        revealed: game.revealed,
+        payout: 0,
+        user: formatPublicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)),
+      })
+    }
+
+    game.revealed.push(tile)
+    const stats = getMinesMultiplier(game.minesCount, game.revealed.length, game.houseEdge)
+    const safeTotal = 25 - game.minesCount
+
+    if (game.revealed.length >= safeTotal) {
+      // Cleared entire board -> auto-cashout!
+      return settleMinesWin(db, activeMinesGames, user.id, game, stats.multiplier, res, formatPublicUser)
+    }
+
+    res.json({
+      status: 'SAFE',
+      tile,
+      revealed: game.revealed,
+      currentMultiplier: stats.multiplier,
+      potentialPayout: Math.round(game.stake * stats.multiplier * 100) / 100,
+      nextTileProb: stats.nextTileProb,
+    })
+  })
+
+  app.post('/api/games/mines/cashout', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const game = activeMinesGames.get(user.id)
+    if (!game) return res.status(400).json({ error: 'No active Mines game' })
+    if (game.revealed.length === 0) {
+      return res.status(400).json({ error: 'Reveal at least 1 safe tile before cashing out' })
+    }
+    const stats = getMinesMultiplier(game.minesCount, game.revealed.length, game.houseEdge)
+    return settleMinesWin(db, activeMinesGames, user.id, game, stats.multiplier, res, formatPublicUser)
+  })
+
+  // --- Mind Power Calibration Quiz ---
+  app.get('/api/games/calibration/questions', (_req, res) => {
+    const rows = db.prepare('SELECT * FROM calibration_questions').all()
+    res.json({ questions: rows })
+  })
+
+  app.post('/api/games/calibration/answer', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const { questionId, prob } = req.body || {}
+    const q = db.prepare('SELECT * FROM calibration_questions WHERE id = ?').get(questionId)
+    if (!q) return res.status(404).json({ error: 'Question not found' })
+    const p = Math.max(0.01, Math.min(0.99, Number(prob)))
+    const outcome = q.actual_outcome
+    // Brier score: 0 is perfect, 0.25 is coin-flip 50%, 1.0 is maximally wrong
+    const brier = Math.round((p - outcome) ** 2 * 10000) / 10000
+    // Reward mind skill: up to +60 CC for sharp calibrated forecasts!
+    const reward = Math.max(5, Math.round((0.35 - brier) * 200))
+    const now = Date.now()
+    const updatedUser = withTransaction(db, () => {
+      db.prepare('UPDATE users SET balance = balance + ?, total_won = total_won + ? WHERE id = ?').run(
+        reward,
+        reward,
+        user.id
+      )
+      db.prepare(
+        `INSERT INTO game_rounds (
+          id, game_type, user_id, stake, payout, multiplier, risk_mode,
+          server_seed_hash, server_seed, client_seed, nonce, details_json, created_at
+        ) VALUES (?, 'calibration', ?, 0, ?, 1, ?, 'skill', 'skill', 'skill', 1, ?, ?)`
+      ).run(
+        `cal-${crypto.randomUUID().slice(0, 8)}`,
+        user.id,
+        reward,
+        q.topic,
+        JSON.stringify({ questionId, forecast: p, actual: outcome, brier }),
+        now
+      )
+      return db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)
+    })
+
+    res.json({
+      questionId,
+      forecast: p,
+      actualOutcome: outcome,
+      brierScore: brier,
+      rewardCC: reward,
+      explanation: q.explanation,
+      user: formatPublicUser(updatedUser),
+    })
+  })
+
+  // --- Provably-Fair Seed Verifier & Strategy Simulator ---
+  app.post('/api/games/verify', (req, res) => {
+    const { serverSeed, clientSeed, nonce, game = 'spin', riskMode = 'balanced', houseEdge = 0.04 } = req.body || {}
+    if (!serverSeed || clientSeed === undefined || nonce === undefined) {
+      return res.status(400).json({ error: 'serverSeed, clientSeed, and nonce are required' })
+    }
+    const serverSeedHash = hashSeed(String(serverSeed))
+    const u = fairUniform(String(serverSeed), String(clientSeed), Number(nonce))
+    if (game === 'aviator') {
+      const edge = Math.max(0.01, Math.min(0.12, Number(houseEdge) || 0.03))
+      const crashPoint = u < edge ? 1.0 : Math.max(1.0, Math.min(100, Math.floor(((1 - edge) / Math.max(1 - u, 1e-9)) * 100) / 100))
+      return res.json({ serverSeedHash, u, crashPoint })
+    }
+    const roll = rollSpinWheel({ riskMode, houseEdge, serverSeed: String(serverSeed), clientSeed: String(clientSeed), nonce: Number(nonce) })
+    res.json({ serverSeedHash, u, segment: roll.segment })
+  })
+
+  app.post('/api/strategy/simulate', (req, res) => {
+    const sim = simulateBankrollStrategy(req.body || {})
+    res.json(sim)
+  })
+
+  // --- Gamer & Ad Strategist Console Endpoints ---
+  app.get('/api/strategist/overview', (_req, res) => {
+    const cfg = getConfig()
+    const statsByGame = db
+      .prepare(
+        `SELECT game_type,
+                COUNT(*) as rounds,
+                ROUND(SUM(stake), 2) as total_staked,
+                ROUND(SUM(payout), 2) as total_payout,
+                ROUND(CASE WHEN SUM(stake) > 0 THEN SUM(payout) / SUM(stake) ELSE 0 END, 4) as actual_rtp
+         FROM game_rounds
+         GROUP BY game_type`
+      )
+      .all()
+
+    const supply = db
+      .prepare(
+        `SELECT
+           SUM(CASE WHEN is_bot = 0 THEN balance ELSE 0 END) as human_supply,
+           SUM(CASE WHEN is_bot = 1 THEN balance ELSE 0 END) as bot_supply,
+           SUM(total_wagered) as total_wagered
+         FROM users`
+      )
+      .get()
+
+    const recentRounds = db
+      .prepare(
+        `SELECT g.id, g.game_type, g.stake, g.payout, g.multiplier, g.risk_mode, g.created_at,
+                u.username, u.display_name
+         FROM game_rounds g
+         JOIN users u ON u.id = g.user_id
+         ORDER BY g.created_at DESC
+         LIMIT 25`
+      )
+      .all()
+
+    const recentBets = db
+      .prepare(
+        `SELECT b.id, b.outcome, b.amount, b.prob_after, b.created_at,
+                m.question, u.username, u.display_name
+         FROM bets b
+         JOIN markets m ON m.id = b.market_id
+         JOIN users u ON u.id = b.user_id
+         ORDER BY b.created_at DESC
+         LIMIT 15`
+      )
+      .all()
+
+    res.json({
+      config: cfg,
+      statsByGame,
+      supply,
+      recentRounds,
+      recentBets,
+      botKeysHint: botKeys,
+    })
+  })
+
+  app.post('/api/strategist/config', (req, res) => {
+    const updates = req.body || {}
+    const allowed = new Set([
+      'spin_house_edge',
+      'aviator_house_edge',
+      'mines_house_edge',
+      'bots_enabled',
+      'daily_refill_amount',
+      'max_single_stake',
+    ])
+    const upsert = db.prepare('INSERT OR REPLACE INTO strategy_config (key, value) VALUES (?, ?)')
+    for (const [k, v] of Object.entries(updates)) {
+      if (allowed.has(k)) {
+        upsert.run(k, String(v))
+      }
+    }
+    const cfg = getConfig()
+    broadcast('config:update', cfg)
+    res.json({ config: cfg })
+  })
+
+  return { app, server, db, aviator, bots, wss }
+}
+
+function settleMinesWin(db, activeMinesGames, userId, game, mult, res, formatPublicUser) {
+  activeMinesGames.delete(userId)
+  const payout = Math.round(game.stake * mult * 100) / 100
+  const now = Date.now()
+  const updatedUser = withTransaction(db, () => {
+    db.prepare('UPDATE users SET balance = balance + ?, total_won = total_won + ? WHERE id = ?').run(
+      payout,
+      payout,
+      userId
+    )
+    db.prepare(
+      `INSERT INTO game_rounds (
+        id, game_type, user_id, stake, payout, multiplier, risk_mode,
+        server_seed_hash, server_seed, client_seed, nonce, details_json, created_at
+      ) VALUES (?, 'mines', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      game.roundId,
+      userId,
+      game.stake,
+      payout,
+      mult,
+      `${game.minesCount}-mines`,
+      game.serverSeedHash,
+      game.serverSeed,
+      game.clientSeed,
+      game.nonce,
+      JSON.stringify({ mines: Array.from(game.mines), revealed: game.revealed }),
+      now
+    )
+    return db.prepare('SELECT * FROM users WHERE id = ?').get(userId)
+  })
+  return res.json({
+    status: 'CASHED',
+    multiplier: mult,
+    payout,
+    mines: Array.from(game.mines),
+    revealed: game.revealed,
+    user: formatPublicUser(updatedUser),
+  })
+}
+
+// Start server when run directly
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
+if (isMain) {
+  const PORT = Number(process.env.PORT || 3080)
+  const { server } = createArenaApp()
+  server.listen(PORT, () => {
+    console.log(`CuriosityArena (India Free-to-Play IPL + Games + Bots) running at http://localhost:${PORT}`)
+  })
+}

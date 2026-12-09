@@ -1,0 +1,284 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  calculateCpmmPurchase,
+  calculateCpmmSaleProceeds,
+  executeCpmmTrade,
+  getCpmmProbability,
+} from '../src/cpmm.mjs'
+import {
+  computeAviatorCrashPoint,
+  generateServerSeed,
+  getMinesMultiplier,
+  getSpinWheelConfig,
+  rollSpinWheel,
+  simulateBankrollStrategy,
+} from '../src/games.mjs'
+import { createArenaApp } from '../src/server.mjs'
+
+async function startTestServer() {
+  const ctx = createArenaApp({ dbPath: ':memory:', enableBackgroundWorkers: false })
+  await new Promise((resolve) => ctx.server.listen(0, '127.0.0.1', resolve))
+  const port = ctx.server.address().port
+  const baseUrl = `http://127.0.0.1:${port}`
+  return {
+    ...ctx,
+    baseUrl,
+    async close() {
+      ctx.aviator.stop()
+      ctx.bots.stop()
+      ctx.wss.close()
+      await new Promise((resolve) => ctx.server.close(resolve))
+    },
+  }
+}
+
+test('CPMM invariant, limit-order crossing, and sale symmetry', () => {
+  const pool = { YES: 1000, NO: 1000 }
+  const p = 0.5
+  const kBefore = pool.YES ** p * pool.NO ** (1 - p)
+
+  const buy = calculateCpmmPurchase(pool, p, 250, 'YES')
+  const kAfter = buy.newPool.YES ** p * buy.newPool.NO ** (1 - p)
+  assert.ok(Math.abs(kBefore - kAfter) < 1e-6, 'CPMM constant product k must be conserved')
+  assert.ok(buy.newProb > 0.5, 'Buying YES must raise probability')
+
+  // Selling all purchased shares back should recover ~250 CC (zero fee)
+  const sell = calculateCpmmSaleProceeds(buy.newPool, p, buy.shares, 'YES')
+  assert.ok(Math.abs(sell.proceeds - 250) < 1e-3, `Expected ~250 proceeds, got ${sell.proceeds}`)
+
+  // Limit order crossing test
+  const order = {
+    id: 'ord-1',
+    user_id: 'maker-1',
+    outcome: 'NO',
+    limit_prob: 0.55,
+    remaining_amount: 45, // 100 shares * (1 - 0.55)
+    is_filled: 0,
+    is_cancelled: 0,
+  }
+  const trade = executeCpmmTrade({
+    pool: { YES: 1000, NO: 1000 },
+    p: 0.5,
+    outcome: 'YES',
+    amount: 200,
+    unfilledOrders: [order],
+  })
+  assert.equal(trade.makerFills.length, 1)
+  assert.ok(trade.makerFills[0].fullyFilled)
+})
+
+test('Spin & Win theoretical RTP and 10,000-spin statistical convergence', () => {
+  for (const mode of ['safe', 'balanced', 'high_roller']) {
+    const cfg = getSpinWheelConfig(mode, 0.04)
+    assert.ok(
+      Math.abs(cfg.theoreticalRtp - 0.96) < 0.015,
+      `Mode ${mode} RTP should be ~0.96, got ${cfg.theoreticalRtp}`
+    )
+  }
+
+  let totalStaked = 0
+  let totalPayout = 0
+  const seed = generateServerSeed()
+  for (let i = 0; i < 10000; i++) {
+    const res = rollSpinWheel({
+      riskMode: 'balanced',
+      houseEdge: 0.04,
+      serverSeed: seed,
+      clientSeed: 'test-client',
+      nonce: i + 1,
+    })
+    totalStaked += 100
+    totalPayout += 100 * res.segment.multiplier
+  }
+  const empiricalRtp = totalPayout / totalStaked
+  assert.ok(
+    empiricalRtp > 0.90 && empiricalRtp < 1.02,
+    `Empirical 10k RTP out of expected range: ${empiricalRtp}`
+  )
+})
+
+test('Aviator crash distribution follows P(crash >= 2.0) ≈ (1 - edge) / 2', () => {
+  const seed = generateServerSeed()
+  let ge2 = 0
+  const N = 10000
+  for (let i = 0; i < N; i++) {
+    const c = computeAviatorCrashPoint({
+      serverSeed: seed,
+      clientSeed: 'av-test',
+      nonce: i + 1,
+      houseEdge: 0.03,
+    })
+    assert.ok(c >= 1.0)
+    if (c >= 2.0) ge2++
+  }
+  const freq = ge2 / N
+  // Expected: 0.97 / 2 = 0.485
+  assert.ok(freq > 0.46 && freq < 0.51, `Expected ~0.485 >= 2x frequency, got ${freq}`)
+})
+
+test('Small stake vs Big stake Monte Carlo simulator shows lower ruin for small stakes', () => {
+  const sim = simulateBankrollStrategy({
+    game: 'spin',
+    riskMode: 'high_roller',
+    houseEdge: 0.04,
+    startingBankroll: 2000,
+    rounds: 150,
+    trials: 300,
+    smallStakePct: 0.02,
+    bigStakePct: 0.30,
+  })
+  assert.ok(
+    sim.smallStake.ruinProbability < sim.bigStake.ruinProbability,
+    'Small 2% stake must have strictly lower ruin risk than 30% oversized stake'
+  )
+})
+
+test('End-to-end HTTP API: Cricket, No-Politics guard, Spin, Aviator, Mines, Bots, No-KYC', async () => {
+  const srv = await startTestServer()
+  try {
+    const req = async (p, opts = {}) => {
+      const r = await fetch(`${srv.baseUrl}${p}`, {
+        method: opts.method || 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(opts.headers || { 'X-User-Id': opts.uid || 'player-you' }),
+        },
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+      })
+      return { status: r.status, data: await r.json().catch(() => ({})) }
+    }
+
+    // 1. Politics market creation must be rejected
+    const pol = await req('/api/markets', {
+      method: 'POST',
+      body: { category: 'politics', question: 'Who wins election?' },
+    })
+    assert.equal(pol.status, 400)
+
+    // 2. Cricket & Sharemarket markets seeded & tradable
+    const mkts = await req('/api/markets?category=cricket')
+    assert.equal(mkts.status, 200)
+    assert.ok(mkts.data.markets.length >= 4)
+    const targetMkt = mkts.data.markets[0]
+
+    const betRes = await req(`/api/markets/${targetMkt.id}/bet`, {
+      method: 'POST',
+      body: { outcome: 'YES', amount: 100 },
+    })
+    assert.equal(betRes.status, 200)
+    assert.ok(betRes.data.shares > 0)
+
+    // 3. Spin & Win play + Provably Fair verify endpoint match
+    const spinRes = await req('/api/games/spin/play', {
+      method: 'POST',
+      body: { stake: 50, riskMode: 'balanced', clientSeed: 'qa-seed' },
+    })
+    assert.equal(spinRes.status, 200)
+    const verifyRes = await req('/api/games/verify', {
+      method: 'POST',
+      body: {
+        game: 'spin',
+        riskMode: 'balanced',
+        serverSeed: spinRes.data.fairness.serverSeed,
+        clientSeed: 'qa-seed',
+        nonce: spinRes.data.fairness.nonce,
+      },
+    })
+    assert.equal(verifyRes.status, 200)
+    assert.equal(verifyRes.data.segment.index, spinRes.data.segment.index)
+
+    // 4. Reject excessive / invalid stake
+    const badSpin = await req('/api/games/spin/play', {
+      method: 'POST',
+      body: { stake: 999999 },
+    })
+    assert.equal(badSpin.status, 400)
+
+    // 5. Aviator bet in BETTING phase + cashout blocked before FLYING, allowed during FLYING
+    const avBet = await req('/api/games/aviator/bet', {
+      method: 'POST',
+      body: { stake: 40, autoCashout: 2.0, slot: 'main' },
+    })
+    assert.equal(avBet.status, 200)
+    const earlyCash = await req('/api/games/aviator/cashout', { method: 'POST', body: {} })
+    assert.equal(earlyCash.status, 400)
+
+    // Manually transition aviator state for deterministic flight test
+    srv.aviator.state.phase = 'FLYING'
+    srv.aviator.state.multiplier = 1.65
+    srv.aviator.state.crashPoint = 3.2
+    const goodCash = await req('/api/games/aviator/cashout', { method: 'POST', body: {} })
+    assert.equal(goodCash.status, 200)
+    assert.equal(goodCash.data.cashed[0].payout, 66)
+    // Double cashout must fail
+    const doubleCash = await req('/api/games/aviator/cashout', { method: 'POST', body: {} })
+    assert.equal(doubleCash.status, 400)
+
+    // 6. Bot API Key auth test & non-admin resolution block
+    const humanResolve = await req(`/api/markets/${targetMkt.id}/resolve`, {
+      method: 'POST',
+      uid: 'player-you',
+      body: { resolution: 'YES' },
+    })
+    assert.equal(humanResolve.status, 403)
+
+    const botBet = await req(`/api/markets/${targetMkt.id}/bet`, {
+      method: 'POST',
+      headers: { Authorization: `Key ${srv.botKeysHint?.['bot-odds-maker'] || 'bot-key-bot-odds-maker'}` },
+      body: { outcome: 'NO', amount: 50 },
+    })
+    assert.equal(botBet.status, 200)
+
+    // 7. Mines survival probability math sanity
+    const minesStats = getMinesMultiplier(5, 3, 0.03)
+    assert.ok(minesStats.multiplier > 1.5 && minesStats.nextTileProb < 1)
+
+    // 8. Admin resolves market cleanly
+    const adminResolve = await req(`/api/markets/${targetMkt.id}/resolve`, {
+      method: 'POST',
+      uid: 'admin-strategist',
+      body: { resolution: 'YES' },
+    })
+    assert.equal(adminResolve.status, 200)
+    assert.equal(adminResolve.data.market.isResolved, true)
+
+    // 9. User Account Registration, Login, Profile Update (Language), & History
+    const reg = await req('/api/auth/register', {
+      method: 'POST',
+      body: {
+        username: 'kavya_99',
+        displayName: 'Kavya Sharma',
+        email: 'kavya@example.com',
+        password: 'password123',
+        preferredLang: 'hi',
+      },
+    })
+    assert.equal(reg.status, 201)
+    assert.ok(reg.data.token.startsWith('sb_'))
+    assert.equal(reg.data.user.balance, 2500)
+    assert.equal(reg.data.user.preferredLang, 'hi')
+
+    const login = await req('/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'kavya@example.com', password: 'password123' },
+    })
+    assert.equal(login.status, 200)
+
+    const prof = await req('/api/me/profile', {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${login.data.token}` },
+      body: { displayName: 'Kavya S.', preferredLang: 'ta' },
+    })
+    assert.equal(prof.status, 200)
+    assert.equal(prof.data.user.preferredLang, 'ta')
+
+    const hist = await req('/api/me/history', {
+      headers: { Authorization: `Bearer ${login.data.token}` },
+    })
+    assert.equal(hist.status, 200)
+    assert.ok(Array.isArray(hist.data.txns) && hist.data.txns.length >= 1)
+  } finally {
+    await srv.close()
+  }
+})

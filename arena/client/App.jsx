@@ -1,0 +1,562 @@
+import { useEffect, useState } from 'react'
+import { X } from 'lucide-react'
+import { AccountModal } from './components/AccountModal'
+import { AviatorGame } from './components/AviatorGame'
+import { BetModal } from './components/BetModal'
+import { FeedContractCard } from './components/FeedContractCard'
+import { MinesGame } from './components/MinesGame'
+import { ManifoldCraneLogo, MobileBottomBar, Sidebar } from './components/Sidebar'
+import { SpinWheelGame } from './components/SpinWheelGame'
+import { SportsMatchCard } from './components/SportsMatchCard'
+import { LANGUAGES, t } from './i18n'
+
+export function App() {
+  const [activeTab, setActiveTab] = useState('home')
+  const [dark, setDark] = useState(false)
+  const [lang, setLang] = useState(() => localStorage.getItem('sb_lang') || 'en')
+  const [sessionToken, setSessionToken] = useState(() => localStorage.getItem('sb_token') || '')
+  const [userId, setUserId] = useState('player-you')
+  const [user, setUser] = useState(null)
+  const [users, setUsers] = useState([])
+  const [positions, setPositions] = useState([])
+  const [matches, setMatches] = useState([])
+  const [markets, setMarkets] = useState([])
+  const [aviatorState, setAviatorState] = useState(null)
+  const [recentCrashes, setRecentCrashes] = useState([])
+  const [overview, setOverview] = useState(null)
+  const [betModal, setBetModal] = useState(null)
+  const [accountOpen, setAccountOpen] = useState(false)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [newMkt, setNewMkt] = useState({ category: 'cricket', question: '', description: '', prob: 50 })
+  const [toastMsg, setToastMsg] = useState(null)
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark)
+  }, [dark])
+
+  function handleChangeLang(nextLang) {
+    setLang(nextLang)
+    localStorage.setItem('sb_lang', nextLang)
+  }
+
+  function toast(text, isError = false) {
+    setToastMsg({ text, isError })
+    clearTimeout(toast._t)
+    toast._t = setTimeout(() => setToastMsg(null), 2800)
+  }
+
+  async function api(path, opts = {}) {
+    const authHeaders = sessionToken
+      ? { Authorization: `Bearer ${sessionToken}` }
+      : { 'X-User-Id': userId }
+    const res = await fetch(path, {
+      ...opts,
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders,
+        ...(opts.headers || {}),
+      },
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error || 'Request failed')
+    return data
+  }
+
+  async function refreshData() {
+    const [meRes, usersRes, mktRes, matchRes, avRes, ovRes] = await Promise.all([
+      api('/api/me'),
+      api('/api/users'),
+      api('/api/markets'),
+      api('/api/cricket/matches'),
+      api('/api/games/aviator/state'),
+      api('/api/strategist/overview'),
+    ])
+    setUser(meRes.user)
+    if (meRes.user?.preferredLang && !localStorage.getItem('sb_lang')) {
+      setLang(meRes.user.preferredLang)
+    }
+    setPositions(meRes.positions || [])
+    setUsers(usersRes.users || [])
+    setMarkets(mktRes.markets || [])
+    setMatches(matchRes.matches || [])
+    setAviatorState(avRes.state)
+    setRecentCrashes(avRes.recentCrashes || [])
+    setOverview(ovRes)
+  }
+
+  useEffect(() => {
+    refreshData()
+  }, [userId, sessionToken])
+
+  useEffect(() => {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const ws = new WebSocket(`${proto}//${location.host}/ws`)
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data)
+      if (msg.type === 'init') {
+        setAviatorState(msg.payload.aviator)
+      } else if (msg.type === 'aviator:state') {
+        setAviatorState(msg.payload)
+        if (msg.payload.phase === 'CRASHED') {
+          api('/api/games/aviator/state').then((d) => setRecentCrashes(d.recentCrashes || []))
+          api('/api/me').then((m) => setUser(m.user))
+        }
+      } else if (msg.type === 'aviator:tick') {
+        setAviatorState((prev) => (prev ? { ...prev, multiplier: msg.payload.multiplier, bets: msg.payload.bets } : prev))
+      } else if (msg.type === 'cricket:update' || msg.type === 'market:bet' || msg.type === 'market:resolved' || msg.type === 'market:created') {
+        refreshData()
+      }
+    }
+    return () => ws.close()
+  }, [])
+
+  const posMap = Object.fromEntries(positions.map((p) => [p.market_id, p]))
+  const matchMarketMap = Object.fromEntries(
+    markets.filter((m) => m.matchId && m.slug.includes('winner')).map((m) => [m.matchId, m])
+  )
+
+  async function handleConfirmBet({ marketId, outcome, amount, limitProb }) {
+    try {
+      const res = await api(`/api/markets/${marketId}/bet`, {
+        method: 'POST',
+        body: { outcome, amount, limitProb },
+      })
+      toast(`Bought ${res.shares.toFixed(1)} ${outcome} shares`)
+      await refreshData()
+    } catch (err) {
+      toast(err.message, true)
+      throw err
+    }
+  }
+
+  async function handleSell(marketId, outcome) {
+    try {
+      const res = await api(`/api/markets/${marketId}/sell`, {
+        method: 'POST',
+        body: { outcome },
+      })
+      toast(`Sold for +Ṁ${res.proceeds}`)
+      await refreshData()
+    } catch (err) {
+      toast(err.message, true)
+    }
+  }
+
+  async function handleResolve(marketId, resolution) {
+    try {
+      await api(`/api/markets/${marketId}/resolve`, {
+        method: 'POST',
+        body: { resolution },
+      })
+      toast(`Resolved ${resolution}`)
+      await refreshData()
+    } catch (err) {
+      toast(err.message, true)
+    }
+  }
+
+  async function handleSimBall(matchId, outcome) {
+    await api(`/api/cricket/matches/${matchId}/ball`, { method: 'POST', body: { outcome } })
+    await refreshData()
+  }
+
+  async function handleRefill() {
+    try {
+      const res = await api('/api/me/refill', { method: 'POST' })
+      setUser(res.user)
+      toast(`+Ṁ${res.added} added`)
+    } catch (err) {
+      toast(err.message, true)
+    }
+  }
+
+  async function handleCreateMarket(e) {
+    e.preventDefault()
+    try {
+      await api('/api/markets', {
+        method: 'POST',
+        body: {
+          category: newMkt.category,
+          question: newMkt.question,
+          description: newMkt.description,
+          initialProb: Number(newMkt.prob) / 100,
+        },
+      })
+      setCreateOpen(false)
+      setNewMkt({ category: 'cricket', question: '', description: '', prob: 50 })
+      toast('Market created')
+      await refreshData()
+    } catch (err) {
+      toast(err.message, true)
+    }
+  }
+
+  const cricketMarkets = markets.filter((m) => m.category === 'cricket')
+  const shareMarkets = markets.filter((m) => m.category !== 'cricket')
+
+  return (
+    <div className="min-h-screen bg-canvas-50 text-ink-1000 pb-16 lg:pb-0">
+      {/* Mobile Header */}
+      <div className="flex items-center justify-between border-b border-ink-200 bg-canvas-0 px-4 py-2.5 lg:hidden">
+        <div className="flex items-center gap-2">
+          <ManifoldCraneLogo className="h-7 w-7 stroke-primary-600 dark:stroke-white" />
+          <span className="text-lg font-bold tracking-wider text-primary-600 dark:text-white">SUPER BETTI</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <select
+            value={lang}
+            onChange={(e) => handleChangeLang(e.target.value)}
+            className="rounded border border-ink-200 bg-canvas-50 px-1.5 py-1 text-xs font-semibold text-ink-900"
+          >
+            {LANGUAGES.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.code.toUpperCase()}
+              </option>
+            ))}
+          </select>
+          {user && (
+            <button
+              onClick={() => setAccountOpen(true)}
+              className="rounded-full bg-yes-500/15 px-3 py-1 text-xs font-bold text-yes-600"
+            >
+              Ṁ {Math.floor(user.balance).toLocaleString('en-IN')}
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="mx-auto max-w-[1440px] lg:grid lg:grid-cols-12 lg:gap-4 lg:px-4">
+        <Sidebar
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          user={user}
+          lang={lang}
+          setLang={handleChangeLang}
+          dark={dark}
+          toggleDark={() => setDark((d) => !d)}
+          onCreateMarket={() => setCreateOpen(true)}
+          onOpenAccount={() => setAccountOpen(true)}
+          onRefill={handleRefill}
+        />
+
+        {/* Main Column */}
+        <main className="col-span-7 py-4 px-3 lg:px-2">
+          {activeTab === 'home' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-bold text-ink-900">{t(lang, 'liveCricketTitle')}</h2>
+                <button
+                  onClick={() => api('/api/cricket/matches/spawn', { method: 'POST' }).then(refreshData)}
+                  className="rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-700"
+                >
+                  {t(lang, 'liveMatchBtn')}
+                </button>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {matches.slice(0, 2).map((m) => (
+                  <SportsMatchCard
+                    key={m.id}
+                    match={m}
+                    market={matchMarketMap[m.id]}
+                    onSimBall={handleSimBall}
+                    onOpenBet={(market, outcome) => setBetModal({ market, outcome })}
+                  />
+                ))}
+              </div>
+              <div className="space-y-3">
+                {markets.map((m) => (
+                  <FeedContractCard
+                    key={m.id}
+                    market={m}
+                    position={posMap[m.id]}
+                    isAdmin={user?.role === 'admin'}
+                    onOpenBet={(market, outcome) => setBetModal({ market, outcome })}
+                    onResolve={handleResolve}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'cricket' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-bold text-ink-900">🏏 Cricket Live</h2>
+                <button
+                  onClick={() => api('/api/cricket/matches/spawn', { method: 'POST' }).then(refreshData)}
+                  className="rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-700"
+                >
+                  + Live Match
+                </button>
+              </div>
+              <div className="grid gap-3">
+                {matches.map((m) => (
+                  <SportsMatchCard
+                    key={m.id}
+                    match={m}
+                    market={matchMarketMap[m.id]}
+                    onSimBall={handleSimBall}
+                    onOpenBet={(market, outcome) => setBetModal({ market, outcome })}
+                  />
+                ))}
+              </div>
+              <div className="space-y-3">
+                {cricketMarkets.map((m) => (
+                  <FeedContractCard
+                    key={m.id}
+                    market={m}
+                    position={posMap[m.id]}
+                    isAdmin={user?.role === 'admin'}
+                    onOpenBet={(market, outcome) => setBetModal({ market, outcome })}
+                    onResolve={handleResolve}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'sharemarket' && (
+            <div className="space-y-3">
+              <h2 className="text-xl font-bold text-ink-900">📈 Share Market &amp; Mind</h2>
+              {shareMarkets.map((m) => (
+                <FeedContractCard
+                  key={m.id}
+                  market={m}
+                  position={posMap[m.id]}
+                  isAdmin={user?.role === 'admin'}
+                  onOpenBet={(market, outcome) => setBetModal({ market, outcome })}
+                  onResolve={handleResolve}
+                />
+              ))}
+            </div>
+          )}
+
+          {activeTab === 'spin' && (
+            <SpinWheelGame api={api} onUserUpdate={setUser} onToast={toast} />
+          )}
+
+          {activeTab === 'aviator' && (
+            <AviatorGame
+              api={api}
+              state={aviatorState}
+              recentCrashes={recentCrashes}
+              currentUserId={userId}
+              onUserUpdate={setUser}
+              onToast={toast}
+            />
+          )}
+
+          {activeTab === 'mines' && (
+            <MinesGame api={api} onUserUpdate={setUser} onToast={toast} />
+          )}
+
+          {activeTab === 'leaderboard' && (
+            <div className="rounded-xl border border-ink-200 bg-canvas-0 p-4">
+              <h2 className="mb-3 text-lg font-bold text-ink-900">🏆 Top Players</h2>
+              <div className="space-y-2">
+                {users.map((u, i) => (
+                  <div
+                    key={u.id}
+                    className="flex items-center justify-between rounded-lg bg-canvas-50 px-3 py-2 text-sm"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="w-5 font-mono text-xs font-bold text-ink-500">#{i + 1}</span>
+                      <div>
+                        <div className="font-semibold text-ink-900">{u.displayName}</div>
+                        <div className="text-xs text-ink-500">@{u.username}</div>
+                      </div>
+                    </div>
+                    <span className="font-mono font-bold text-yes-600">
+                      Ṁ {Math.floor(u.balance).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'console' && overview && (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-ink-200 bg-canvas-0 p-4">
+                <h2 className="mb-3 text-lg font-bold text-ink-900">Account &amp; Game Controls</h2>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="text-xs text-ink-500">
+                    Active Profile
+                    <select
+                      value={userId}
+                      onChange={(e) => setUserId(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
+                    >
+                      <option value="player-you">Aarav (Player)</option>
+                      <option value="admin-strategist">Lead Strategist (Admin)</option>
+                    </select>
+                  </label>
+                  <label className="text-xs text-ink-500">
+                    Spin House Edge (%)
+                    <input
+                      type="number"
+                      step="0.5"
+                      defaultValue={Number(overview.config.spin_house_edge) * 100}
+                      onBlur={(e) =>
+                        api('/api/strategist/config', {
+                          method: 'POST',
+                          body: { spin_house_edge: Number(e.target.value) / 100 },
+                        }).then(() => toast('Updated Spin edge'))
+                      }
+                      className="mt-1 w-full rounded-lg border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-ink-200 bg-canvas-0 p-4">
+                <h3 className="mb-2 text-sm font-semibold text-ink-900">Actual Game RTP</h3>
+                <div className="space-y-1.5 text-xs">
+                  {overview.statsByGame.map((g) => (
+                    <div key={g.game_type} className="flex justify-between rounded bg-canvas-50 px-3 py-2">
+                      <span className="font-semibold uppercase text-ink-800">{g.game_type}</span>
+                      <span className="font-mono text-ink-600">
+                        {g.rounds} rounds • RTP {(g.actual_rtp * 100).toFixed(1)}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+
+        {/* Right Sidebar (Live Feed + Top Traders) */}
+        <aside className="sticky top-0 hidden h-screen space-y-4 overflow-y-auto py-4 pr-2 lg:col-span-3 lg:block">
+          <div className="rounded-xl border border-ink-200 bg-canvas-0 p-4">
+            <h3 className="mb-2.5 text-sm font-bold text-ink-900">Live Activity</h3>
+            <div className="space-y-2 text-xs">
+              {(overview?.recentBets || []).slice(0, 6).map((b) => (
+                <div key={b.id} className="border-b border-ink-100 pb-2 last:border-none last:pb-0">
+                  <div className="font-medium text-ink-900">
+                    {b.display_name}{' '}
+                    <span className={b.outcome === 'YES' ? 'text-yes-600' : 'text-no-600'}>
+                      bet {b.outcome} Ṁ{Math.abs(Math.round(b.amount))}
+                    </span>
+                  </div>
+                  <div className="truncate text-ink-500">{b.question}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-ink-200 bg-canvas-0 p-4">
+            <h3 className="mb-2.5 text-sm font-bold text-ink-900">Top Forecasters</h3>
+            <div className="space-y-2 text-xs">
+              {users.slice(0, 5).map((u, idx) => (
+                <div key={u.id} className="flex items-center justify-between">
+                  <span className="truncate font-medium text-ink-800">
+                    {idx + 1}. {u.displayName}
+                  </span>
+                  <span className="font-mono font-semibold text-yes-600">
+                    Ṁ{Math.floor(u.balance).toLocaleString('en-IN')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <MobileBottomBar activeTab={activeTab} setActiveTab={setActiveTab} lang={lang} />
+
+      <AccountModal
+        open={accountOpen}
+        lang={lang}
+        user={user}
+        hasToken={Boolean(sessionToken)}
+        api={api}
+        onClose={() => setAccountOpen(false)}
+        onAuthSuccess={(res) => {
+          localStorage.setItem('sb_token', res.token)
+          setSessionToken(res.token)
+          setUser(res.user)
+          if (res.user?.preferredLang) handleChangeLang(res.user.preferredLang)
+        }}
+        onLogout={() => {
+          api('/api/auth/logout', { method: 'POST' }).catch(() => {})
+          localStorage.removeItem('sb_token')
+          setSessionToken('')
+        }}
+        onProfileUpdated={(updated) => {
+          setUser(updated)
+          if (updated?.preferredLang) handleChangeLang(updated.preferredLang)
+        }}
+        onToast={toast}
+      />
+
+      {betModal && user && (
+        <BetModal
+          market={betModal.market}
+          initialOutcome={betModal.outcome}
+          position={posMap[betModal.market.id]}
+          userBalance={user.balance}
+          onClose={() => setBetModal(null)}
+          onConfirmBet={handleConfirmBet}
+          onSell={handleSell}
+        />
+      )}
+
+      {createOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <form
+            onSubmit={handleCreateMarket}
+            className="w-full max-w-md space-y-3 rounded-2xl border border-ink-200 bg-canvas-0 p-5"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold text-ink-900">Create Question</h3>
+              <button type="button" onClick={() => setCreateOpen(false)}>
+                <X className="h-5 w-5 text-ink-500" />
+              </button>
+            </div>
+            <select
+              value={newMkt.category}
+              onChange={(e) => setNewMkt((p) => ({ ...p, category: e.target.value }))}
+              className="w-full rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
+            >
+              <option value="cricket">Cricket / IPL</option>
+              <option value="sharemarket">Share Market</option>
+              <option value="curiosity">Mind &amp; Science</option>
+            </select>
+            <input
+              required
+              placeholder="Question (e.g. Will Nifty close above 25,200?)"
+              value={newMkt.question}
+              onChange={(e) => setNewMkt((p) => ({ ...p, question: e.target.value }))}
+              className="w-full rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
+            />
+            <textarea
+              rows={2}
+              placeholder="Resolution criteria"
+              value={newMkt.description}
+              onChange={(e) => setNewMkt((p) => ({ ...p, description: e.target.value }))}
+              className="w-full rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
+            />
+            <button
+              type="submit"
+              className="w-full rounded-xl bg-primary-600 py-2.5 text-sm font-bold text-white hover:bg-primary-700"
+            >
+              Create Market
+            </button>
+          </form>
+        </div>
+      )}
+
+      {toastMsg && (
+        <div
+          className={`fixed bottom-16 right-4 z-50 rounded-xl px-4 py-2.5 text-sm font-semibold text-white shadow-lg lg:bottom-5 ${
+            toastMsg.isError ? 'bg-no-600' : 'bg-primary-600'
+          }`}
+        >
+          {toastMsg.text}
+        </div>
+      )}
+    </div>
+  )
+}

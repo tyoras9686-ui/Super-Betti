@@ -1,0 +1,81 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Figtree", ui-sans-serif, system-ui, sans-serif;
+  --color-canvas-0: rgb(var(--c-canvas-0));
+  --color-canvas-50: rgb(var(--c-canvas-50));
+  --color-canvas-100: rgb(var(--c-canvas-100));
+  --color-ink-1000: rgb(var(--c-ink-1000));
+  --color-ink-900: rgb(var(--c-ink-900));
+  --color-ink-800: rgb(var(--c-ink-800));
+  --color-ink-700: rgb(var(--c-ink-700));
+  --color-ink-600: rgb(var(--c-ink-600));
+  --color-ink-500: rgb(var(--c-ink-500));
+  --color-ink-400: rgb(var(--c-ink-400));
+  --color-ink-300: rgb(var(--c-ink-300));
+  --color-ink-200: rgb(var(--c-ink-200));
+  --color-ink-100: rgb(var(--c-ink-100));
+  --color-primary-50: rgb(var(--c-primary-50));
+  --color-primary-100: rgb(var(--c-primary-100));
+  --color-primary-400: rgb(var(--c-primary-400));
+  --color-primary-500: rgb(var(--c-primary-500));
+  --color-primary-600: rgb(var(--c-primary-600));
+  --color-primary-700: rgb(var(--c-primary-700));
+  --color-yes-500: rgb(var(--c-yes-500));
+  --color-yes-600: rgb(var(--c-yes-600));
+  --color-no-500: rgb(var(--c-no-500));
+  --color-no-600: rgb(var(--c-no-600));
+}
+
+:root {
+  --c-canvas-0: 253 254 255;
+  --c-canvas-50: 244 243 251;
+  --c-canvas-100: 210 212 224;
+  --c-ink-1000: 0 0 0;
+  --c-ink-900: 22 21 55;
+  --c-ink-800: 39 39 73;
+  --c-ink-700: 61 61 92;
+  --c-ink-600: 86 86 118;
+  --c-ink-500: 118 118 147;
+  --c-ink-400: 158 159 189;
+  --c-ink-300: 194 195 219;
+  --c-ink-200: 221 222 238;
+  --color-ink-100: 236 237 248;
+  --c-ink-100: 236 237 248;
+  --c-primary-50: 238 242 255;
+  --c-primary-100: 224 231 255;
+  --c-primary-400: 129 140 248;
+  --c-primary-500: 99 102 241;
+  --c-primary-600: 79 70 229;
+  --c-primary-700: 67 56 202;
+  --c-yes-500: 20 184 166;
+  --c-yes-600: 13 148 136;
+  --c-no-500: 247 88 54;
+  --c-no-600: 239 48 19;
+}
+
+.dark {
+  --c-canvas-0: 15 23 41;
+  --c-canvas-50: 30 41 59;
+  --c-canvas-100: 51 65 85;
+  --c-ink-1000: 255 255 255;
+  --c-ink-900: 236 237 248;
+  --c-ink-800: 221 222 238;
+  --c-ink-700: 194 195 219;
+  --c-ink-600: 158 159 189;
+  --c-ink-500: 118 118 147;
+  --c-ink-400: 86 86 118;
+  --c-ink-300: 61 61 92;
+  --c-ink-200: 39 39 73;
+  --c-ink-100: 22 21 55;
+  --c-primary-50: 30 27 75;
+  --c-primary-100: 49 46 129;
+  --c-primary-400: 79 70 229;
+  --c-primary-500: 99 102 241;
+  --c-primary-600: 129 140 248;
+  --c-primary-700: 165 180 252;
+}
+
+body {
+  font-family: var(--font-sans);
+}

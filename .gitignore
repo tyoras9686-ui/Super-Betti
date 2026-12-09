@@ -1,0 +1,16 @@
+manifold/
+node_modules/
+arena/dist/
+arena/data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+kotlin-android/.gradle/
+kotlin-android/**/build/
+kotlin-android/local.properties
+*.apk
+*.aab
+.env
+.env.*
+*service-account*.json
+google-services.json
