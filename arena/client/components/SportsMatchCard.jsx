@@ -13,8 +13,9 @@ export function SportsMatchCard({ match, market, onSimBall, onOpenBet }) {
   const pctB = 100 - pctA
   const isLive = match.status === 'LIVE'
   const backA = market?.bookie?.backYes ?? decOdds(probA)
-  const layA = market?.bookie?.layYes ?? decOdds(Math.max(0.03, probA - 0.02))
+  const layA = market?.bookie?.layYes ?? decOdds(Math.max(0.03, probA - 0.015))
   const backB = market?.bookie?.backNo ?? decOdds(1 - probA)
+  const layB = market?.bookie?.layNo ?? decOdds(Math.max(0.03, 1 - probA - 0.015))
 
   return (
     <div className="rounded-xl border border-ink-200 bg-canvas-0 p-4 shadow-xs">
@@ -96,7 +97,7 @@ export function SportsMatchCard({ match, market, onSimBall, onOpenBet }) {
             onClick={() => market && !market.isResolved && onOpenBet(market, 'YES')}
             className="min-w-[54px] rounded-md bg-rose-500/15 px-2 py-1.5 text-center font-mono text-xs font-bold text-rose-600 transition hover:bg-rose-500 hover:text-white dark:text-rose-400"
           >
-            {backA}x
+            {layB}x
             <div className="text-[9px] font-medium opacity-75">LAY</div>
           </button>
         </div>

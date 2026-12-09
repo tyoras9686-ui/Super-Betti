@@ -14,8 +14,9 @@ export function computeBookieQuote(prob) {
   const backYes = Math.max(1.02, Math.round((1 / Math.min(0.98, p + spread)) * 100) / 100)
   const layYes = Math.max(1.03, Math.round((1 / Math.max(0.02, p - spread)) * 100) / 100)
   const backNo = Math.max(1.02, Math.round((1 / Math.min(0.98, 1 - p + spread)) * 100) / 100)
+  const layNo = Math.max(1.03, Math.round((1 / Math.max(0.02, 1 - p - spread)) * 100) / 100)
   const overroundPct = Math.round(((1 / backYes + 1 / backNo) * 100) * 10) / 10
-  return { backYes, layYes, backNo, overroundPct }
+  return { backYes, layYes, backNo, layNo, overroundPct }
 }
 
 export function formatMarketRow(row) {
@@ -139,9 +140,10 @@ export function placeMarketBet(db, { userId, marketId, outcome, amount, limitPro
     })
 
     // Deduct full order amount (escrowed for unfilled limit portion)
-    db.prepare('UPDATE users SET balance = balance - ?, total_wagered = total_wagered + ? WHERE id = ?').run(
+    db.prepare('UPDATE users SET balance = balance - ?, total_wagered = total_wagered + ?, last_active_at = ? WHERE id = ?').run(
       cleanAmount,
       trade.filledAmount,
+      Date.now(),
       userId
     )
 
@@ -219,7 +221,19 @@ export function placeMarketBet(db, { userId, marketId, outcome, amount, limitPro
     )
 
     const updatedMarket = formatMarketRow(db.prepare('SELECT * FROM markets WHERE id = ?').get(marketId))
-    const updatedUser = db.prepare('SELECT id, username, display_name, balance, is_bot, role FROM users WHERE id = ?').get(userId)
+    const rawU = db.prepare('SELECT * FROM users WHERE id = ?').get(userId)
+    const updatedUser = rawU
+      ? {
+          id: rawU.id,
+          username: rawU.username,
+          displayName: rawU.display_name,
+          balance: Math.round(rawU.balance * 100) / 100,
+          isBot: Boolean(rawU.is_bot),
+          role: rawU.role,
+          totalWagered: Math.round((rawU.total_wagered ?? 0) * 100) / 100,
+          totalWon: Math.round((rawU.total_won ?? 0) * 100) / 100,
+        }
+      : null
 
     return {
       betId,
@@ -265,9 +279,10 @@ export function sellMarketShares(db, { userId, marketId, outcome, shares }) {
       cleanProceeds,
       marketId
     )
-    db.prepare('UPDATE users SET balance = balance + ?, total_won = total_won + ? WHERE id = ?').run(
+    db.prepare('UPDATE users SET balance = balance + ?, total_won = total_won + ?, last_active_at = ? WHERE id = ?').run(
       cleanProceeds,
       cleanProceeds,
+      Date.now(),
       userId
     )
     if (outcome === 'YES') {
@@ -302,16 +317,31 @@ export function sellMarketShares(db, { userId, marketId, outcome, shares }) {
       now
     )
 
+    const rawU = db.prepare('SELECT * FROM users WHERE id = ?').get(userId)
     return {
       proceeds: cleanProceeds,
       sharesSold: sharesToSell,
       market: formatMarketRow(db.prepare('SELECT * FROM markets WHERE id = ?').get(marketId)),
-      user: db.prepare('SELECT id, username, display_name, balance, is_bot, role FROM users WHERE id = ?').get(userId),
+      user: rawU
+        ? {
+            id: rawU.id,
+            username: rawU.username,
+            displayName: rawU.display_name,
+            balance: Math.round(rawU.balance * 100) / 100,
+            isBot: Boolean(rawU.is_bot),
+            role: rawU.role,
+            totalWagered: Math.round((rawU.total_wagered ?? 0) * 100) / 100,
+            totalWon: Math.round((rawU.total_won ?? 0) * 100) / 100,
+          }
+        : null,
     }
   })
 }
 
-export function createPredictionMarket(db, { category, question, description, initialProb = 0.5, liquidity = 1000, matchId = null }) {
+export function createPredictionMarket(
+  db,
+  { category, question, description, initialProb = 0.5, liquidity = 1000, matchId = null, slugOverride = null }
+) {
   if (!ALLOWED_CATEGORIES.has(category)) {
     throw new Error('Allowed categories are cricket, sharemarket, and curiosity only (no politics).')
   }
@@ -322,13 +352,14 @@ export function createPredictionMarket(db, { category, question, description, in
   const now = Date.now()
   const id = `mkt-${crypto.randomUUID().slice(0, 8)}`
   const slug =
+    slugOverride ||
     question
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')
       .slice(0, 48) +
-    '-' +
-    id.slice(-4)
+      '-' +
+      id.slice(-4)
 
   db.prepare(`
     INSERT INTO markets (

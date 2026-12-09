@@ -104,9 +104,11 @@ export function App() {
   }, [])
 
   const posMap = Object.fromEntries(positions.map((p) => [p.market_id, p]))
-  const matchMarketMap = Object.fromEntries(
-    markets.filter((m) => m.matchId && m.slug.includes('winner')).map((m) => [m.matchId, m])
-  )
+  const matchMarketMap = markets.reduce((acc, m) => {
+    if (!m.matchId) return acc
+    if (!acc[m.matchId] || m.slug.includes('winner')) acc[m.matchId] = m
+    return acc
+  }, {})
 
   async function handleConfirmBet({ marketId, outcome, amount, limitProb }) {
     try {
@@ -374,7 +376,7 @@ export function App() {
               api={api}
               state={aviatorState}
               recentCrashes={recentCrashes}
-              currentUserId={userId}
+              currentUserId={user?.id || userId}
               onUserUpdate={setUser}
               onToast={toast}
             />
@@ -439,18 +441,26 @@ export function App() {
                   </label>
                   <label className="text-xs text-ink-500">
                     Spin House Edge (%)
-                    <input
-                      type="number"
-                      step="0.5"
-                      defaultValue={Number(overview.config.spin_house_edge) * 100}
-                      onBlur={(e) =>
-                        api('/api/strategist/config', {
-                          method: 'POST',
-                          body: { spin_house_edge: Number(e.target.value) / 100 },
-                        }).then(() => toast('Updated Spin edge'))
-                      }
-                      className="mt-1 w-full rounded-lg border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
-                    />
+                    {user?.role === 'admin' ? (
+                      <input
+                        type="number"
+                        step="0.5"
+                        defaultValue={Number(overview.config.spin_house_edge) * 100}
+                        onBlur={(e) =>
+                          api('/api/strategist/config', {
+                            method: 'POST',
+                            body: { spin_house_edge: Number(e.target.value) / 100 },
+                          })
+                            .then(() => toast('Updated Spin edge'))
+                            .catch((err) => toast(err.message, true))
+                        }
+                        className="mt-1 w-full rounded-lg border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
+                      />
+                    ) : (
+                      <div className="mt-1 rounded-lg border border-ink-200 bg-canvas-50 px-3 py-2 font-mono text-sm font-semibold text-ink-900">
+                        {(Number(overview.config.spin_house_edge) * 100).toFixed(1)}% (96% RTP)
+                      </div>
+                    )}
                   </label>
                 </div>
               </div>

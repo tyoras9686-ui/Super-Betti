@@ -5,7 +5,20 @@ export function AviatorGame({ api, state, recentCrashes, currentUserId, onUserUp
   const [auto1, setAuto1] = useState('1.50')
   const [stake2, setStake2] = useState(250)
   const [auto2, setAuto2] = useState('4.00')
+  const [bettingLeftMs, setBettingLeftMs] = useState(0)
   const canvasRef = useRef(null)
+
+  useEffect(() => {
+    if (state?.phase !== 'BETTING') {
+      setBettingLeftMs(0)
+      return
+    }
+    setBettingLeftMs(state.bettingCountdownMs || 0)
+    const id = setInterval(() => {
+      setBettingLeftMs((prev) => Math.max(0, prev - 100))
+    }, 100)
+    return () => clearInterval(id)
+  }, [state?.roundId, state?.phase, state?.bettingCountdownMs])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -98,7 +111,7 @@ export function AviatorGame({ api, state, recentCrashes, currentUserId, onUserUp
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
               <span className="rounded-full bg-primary-500/20 px-2.5 py-0.5 text-[11px] font-bold tracking-wide text-primary-400">
                 {state.phase === 'BETTING'
-                  ? `TAKEOFF IN ${(state.bettingCountdownMs / 1000).toFixed(1)}s`
+                  ? `TAKEOFF IN ${(bettingLeftMs / 1000).toFixed(1)}s`
                   : state.phase}
               </span>
               <div

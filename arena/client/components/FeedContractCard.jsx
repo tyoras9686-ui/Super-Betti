@@ -1,6 +1,8 @@
+import { useId } from 'react'
 import { BarChart2, CheckCircle2 } from 'lucide-react'
 
 function MiniProbChart({ points }) {
+  const gradId = useId().replace(/:/g, '')
   const safe = points && points.length >= 2 ? points : [{ y: 0.5 }, { y: 0.5 }]
   const w = 180
   const h = 44
@@ -15,12 +17,12 @@ function MiniProbChart({ points }) {
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="h-11 w-36 shrink-0 overflow-visible">
       <defs>
-        <linearGradient id="probGrad" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#14b8a6" stopOpacity="0.28" />
           <stop offset="100%" stopColor="#14b8a6" stopOpacity="0.0" />
         </linearGradient>
       </defs>
-      <path d={area} fill="url(#probGrad)" />
+      <path d={area} fill={`url(#${gradId})`} />
       <path d={line} fill="none" stroke="#14b8a6" strokeWidth="2" strokeLinecap="round" />
     </svg>
   )

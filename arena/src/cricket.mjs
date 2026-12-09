@@ -9,11 +9,6 @@ export function formatOvers(balls) {
 
 function logisticWinProbA({ scoreA, scoreB, wicketsB, ballsB, target, innings }) {
   if (innings === 1) {
-    // 1st innings: run-rate relative to 8.5 RPO par
-    const overs = Math.max(1, ballsB === 0 ? 1 : 1)
-    const oversA = Math.max(1, 0)
-    void overs
-    void oversA
     return 0.55
   }
   if (target == null) return 0.5
@@ -242,6 +237,7 @@ export function spawnFreshLiveCricketMatch(db) {
     initialProb: 0.54,
     liquidity: 1800,
     matchId: id,
+    slugOverride: `${shortA.toLowerCase()}-vs-${shortB.toLowerCase()}-winner-${id.slice(-4)}`,
   })
 
   return {

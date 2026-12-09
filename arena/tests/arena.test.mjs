@@ -375,6 +375,23 @@ test('End-to-end HTTP API: Cricket, No-Politics guard, Spin, Aviator, Mines, Bot
     })
     assert.equal(grant.status, 200)
     assert.equal(grant.data.user.balance, 3000)
+
+    // 12. Security & parity regression checks: no botKeys leak, strategist config requires admin, spawned match links winner market + layNo odds
+    const stratOv = await req('/api/strategist/overview')
+    assert.equal(stratOv.status, 200)
+    assert.equal(stratOv.data.botKeysHint, undefined)
+
+    const playerCfg = await req('/api/strategist/config', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bioLogin.data.token}` },
+      body: { spin_house_edge: 0.01 },
+    })
+    assert.equal(playerCfg.status, 403)
+
+    const spawn = await req('/api/cricket/matches/spawn', { method: 'POST' })
+    assert.equal(spawn.status, 201)
+    assert.ok(spawn.data.market.slug.includes('winner'))
+    assert.ok(spawn.data.market.bookie.layNo >= 1.03)
   } finally {
     await srv.close()
   }

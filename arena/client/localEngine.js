@@ -83,8 +83,9 @@ function computeBookieQuote(prob) {
   const backYes = Math.max(1.02, Math.round((1 / Math.min(0.98, p + spread)) * 100) / 100)
   const layYes = Math.max(1.03, Math.round((1 / Math.max(0.02, p - spread)) * 100) / 100)
   const backNo = Math.max(1.02, Math.round((1 / Math.min(0.98, 1 - p + spread)) * 100) / 100)
+  const layNo = Math.max(1.03, Math.round((1 / Math.max(0.02, 1 - p - spread)) * 100) / 100)
   const overroundPct = Math.round((1 / backYes + 1 / backNo) * 1000) / 10
-  return { backYes, layYes, backNo, overroundPct }
+  return { backYes, layYes, backNo, layNo, overroundPct }
 }
 
 function getCpmmProb(yes, no) {
@@ -365,8 +366,20 @@ class LocalBrowserEngine {
           b.status = 'CASHED'
           b.cashedOutAt = b.autoCashout
           b.payout = Math.round(b.stake * b.autoCashout * 100) / 100
-          const u = this.getUser(b.userId)
-          if (u) u.balance += b.payout
+          const u = this.db.users.find((x) => x.id === b.userId)
+          if (u) {
+            u.balance += b.payout
+            u.totalWon = (u.totalWon || 0) + b.payout
+            this.db.gameRounds.unshift({
+              id: b.betId,
+              game_type: 'aviator',
+              user_id: u.id,
+              stake: b.stake,
+              payout: b.payout,
+              multiplier: b.autoCashout,
+              created_at: now,
+            })
+          }
         }
       }
       if (mult >= s.crashPoint) {
@@ -388,7 +401,21 @@ class LocalBrowserEngine {
     s.multiplier = s.crashPoint
     s.crashedAt = now
     for (const b of s.bets) {
-      if (b.status === 'ACTIVE') b.status = 'BUSTED'
+      if (b.status === 'ACTIVE') {
+        b.status = 'BUSTED'
+        const u = this.db.users.find((x) => x.id === b.userId)
+        if (u) {
+          this.db.gameRounds.unshift({
+            id: b.betId,
+            game_type: 'aviator',
+            user_id: u.id,
+            stake: b.stake,
+            payout: 0,
+            multiplier: 0,
+            created_at: now,
+          })
+        }
+      }
     }
     this.recentCrashes = [s.crashPoint, ...this.recentCrashes].slice(0, 12)
     this.save()
@@ -419,6 +446,8 @@ class LocalBrowserEngine {
     if (!m || m.status !== 'LIVE') return null
     const runs = forced === 'SIX' ? 6 : forced === 'WICKET' ? 0 : [0, 1, 1, 2, 4, 6][Math.floor(Math.random() * 6)]
     const wkt = forced === 'WICKET' ? 1 : 0
+    const tag = wkt ? 'W' : runs === 0 ? '•' : String(runs)
+    m.recentBalls = [...(m.recentBalls || ['1', '4', '•', '6', '2', '1']), tag].slice(-6)
     if (m.innings === 1) {
       m.balls_a += 1
       m.score_a += runs
@@ -674,8 +703,9 @@ class LocalBrowserEngine {
       }
     }
     if (path === '/api/cricket/matches/spawn' && method === 'POST') {
+      const mId = `ipl-${Date.now().toString(36)}`
       const m = {
-        id: `ipl-${Date.now().toString(36)}`,
+        id: mId,
         title: 'Sunrisers Hyderabad vs Rajasthan Royals',
         league: 'IPL T20',
         team_a: 'Sunrisers Hyderabad',
@@ -691,12 +721,32 @@ class LocalBrowserEngine {
         wickets_b: 0,
         balls_b: 0,
         innings: 1,
+        recentBalls: ['1', '4', '•', '6', '2', '1'],
         fair_win_prob_a: 0.55,
         last_ball_event: '5.0 ov (SRH): Powerplay 52/1',
       }
+      const { poolYes, poolNo } = initPool(0.55, 1600)
+      const linkedMkt = {
+        id: `mkt-${Date.now().toString(36)}`,
+        slug: `srh-vs-rr-winner-${mId.slice(-4)}`,
+        category: 'cricket',
+        question: 'IPL LIVE: Will Sunrisers Hyderabad beat Rajasthan Royals?',
+        description: 'Live T20 match at Hyderabad.',
+        matchId: mId,
+        poolYes,
+        poolNo,
+        p: 0.5,
+        prob: 0.55,
+        bookie: computeBookieQuote(0.55),
+        liquidity: 1600,
+        volume: 0,
+        isResolved: false,
+        probHistory: [{ x: Date.now(), y: 0.55 }, { x: Date.now(), y: 0.55 }],
+      }
       this.db.matches.unshift(m)
+      this.db.markets.unshift(linkedMkt)
       this.save()
-      return { match: m }
+      return { match: m, market: linkedMkt }
     }
     if (path.startsWith('/api/cricket/matches/') && path.endsWith('/ball')) {
       const matchId = path.split('/')[4]
@@ -706,6 +756,9 @@ class LocalBrowserEngine {
       return { markets: this.db.markets }
     }
     if (path === '/api/markets' && method === 'POST') {
+      if (!['cricket', 'sharemarket', 'curiosity'].includes(body.category)) {
+        throw new Error('Allowed categories are cricket, sharemarket, and curiosity only (no politics).')
+      }
       const { poolYes, poolNo } = initPool(body.initialProb || 0.5, 1000)
       const mkt = {
         id: `mkt-${Date.now().toString(36)}`,
@@ -732,12 +785,58 @@ class LocalBrowserEngine {
       const mktId = path.split('/')[3]
       return this.betMarket(user.id, mktId, body.outcome, Number(body.amount))
     }
-    if (path.startsWith('/api/markets/') && path.endsWith('/resolve')) {
+    if (path.startsWith('/api/markets/') && path.endsWith('/sell')) {
       const mktId = path.split('/')[3]
       const mkt = this.db.markets.find((m) => m.id === mktId)
-      if (mkt) {
+      if (!mkt || mkt.isResolved) throw new Error('Market unavailable')
+      const outcome = body.outcome === 'NO' ? 'NO' : 'YES'
+      const pos = this.db.positions.find((p) => p.market_id === mktId && p.user_id === user.id)
+      const held = outcome === 'YES' ? pos?.yes_shares ?? 0 : pos?.no_shares ?? 0
+      if (held <= 0.01) throw new Error(`No ${outcome} shares to sell`)
+      const y = mkt.poolYes
+      const n = mkt.poolNo
+      const s = held
+      const proceeds =
+        outcome === 'YES'
+          ? (y + n + s - Math.sqrt(Math.max(0, (y + n + s) ** 2 - 4 * n * s))) / 2
+          : (y + n + s - Math.sqrt(Math.max(0, (y + n + s) ** 2 - 4 * y * s))) / 2
+      const cleanProceeds = Math.round(Math.max(0, proceeds) * 100) / 100
+      if (outcome === 'YES') {
+        mkt.poolYes = y + s - cleanProceeds
+        mkt.poolNo = n - cleanProceeds
+        pos.yes_shares = 0
+      } else {
+        mkt.poolYes = y - cleanProceeds
+        mkt.poolNo = n + s - cleanProceeds
+        pos.no_shares = 0
+      }
+      mkt.prob = Math.max(0.02, Math.min(0.98, getCpmmProb(mkt.poolYes, mkt.poolNo)))
+      mkt.bookie = computeBookieQuote(mkt.prob)
+      mkt.volume += cleanProceeds
+      user.balance += cleanProceeds
+      user.totalWon = (user.totalWon || 0) + cleanProceeds
+      user.lastActiveAt = Date.now()
+      this.save()
+      return { proceeds: cleanProceeds, sharesSold: held, market: mkt, user }
+    }
+    if (path.startsWith('/api/markets/') && path.endsWith('/resolve')) {
+      if (user.role !== 'admin') throw new Error('Admin privileges required')
+      const mktId = path.split('/')[3]
+      const mkt = this.db.markets.find((m) => m.id === mktId)
+      if (mkt && !mkt.isResolved) {
         mkt.isResolved = true
         mkt.resolution = body.resolution
+        const pRes = body.resolution === 'YES' ? 1 : body.resolution === 'NO' ? 0 : 0.5
+        for (const pos of this.db.positions.filter((p) => p.market_id === mktId)) {
+          const pay = body.resolution === 'CANCEL' ? pos.invested : pos.yes_shares * pRes + pos.no_shares * (1 - pRes)
+          if (pay > 0) {
+            const owner = this.db.users.find((u) => u.id === pos.user_id)
+            if (owner) {
+              owner.balance += Math.round(pay * 100) / 100
+              owner.totalWon = (owner.totalWon || 0) + Math.round(pay * 100) / 100
+            }
+          }
+        }
         this.save()
       }
       return { market: mkt }
@@ -762,7 +861,18 @@ class LocalBrowserEngine {
       }
       const payout = Math.round(stake * seg.multiplier * 100) / 100
       user.balance = user.balance - stake + payout
-      this.db.gameRounds.unshift({ id: `sp-${Date.now()}`, game_type: 'spin', stake, payout })
+      user.totalWagered = (user.totalWagered || 0) + stake
+      user.totalWon = (user.totalWon || 0) + payout
+      user.lastActiveAt = Date.now()
+      this.db.gameRounds.unshift({
+        id: `sp-${Date.now()}`,
+        user_id: user.id,
+        game_type: 'spin',
+        stake,
+        payout,
+        multiplier: seg.multiplier,
+        created_at: Date.now(),
+      })
       this.save()
       return { segment: seg, stake, payout, netProfit: payout - stake, user }
     }
@@ -794,6 +904,8 @@ class LocalBrowserEngine {
       const stake = Number(body.stake)
       if (user.balance < stake) throw new Error('Insufficient Curiosity Coins')
       user.balance -= stake
+      user.totalWagered = (user.totalWagered || 0) + stake
+      user.lastActiveAt = Date.now()
       const bet = {
         betId: `avb-${Date.now()}-${body.slot}`,
         slot: body.slot || 'main',
@@ -819,7 +931,18 @@ class LocalBrowserEngine {
         b.cashedOutAt = this.aviator.multiplier
         b.payout = Math.round(b.stake * this.aviator.multiplier * 100) / 100
         user.balance += b.payout
+        user.totalWon = (user.totalWon || 0) + b.payout
+        this.db.gameRounds.unshift({
+          id: b.betId,
+          user_id: user.id,
+          game_type: 'aviator',
+          stake: b.stake,
+          payout: b.payout,
+          multiplier: b.cashedOutAt,
+          created_at: Date.now(),
+        })
       }
+      user.lastActiveAt = Date.now()
       this.save()
       this.emit('aviator:state', this.getPublicAviator())
       return { cashed: targets, user }
@@ -829,6 +952,8 @@ class LocalBrowserEngine {
       const count = Math.max(1, Math.min(20, Number(body.minesCount || 3)))
       if (user.balance < stake) throw new Error('Insufficient coins')
       user.balance -= stake
+      user.totalWagered = (user.totalWagered || 0) + stake
+      user.lastActiveAt = Date.now()
       const idxs = Array.from({ length: 25 }, (_, i) => i).sort(() => Math.random() - 0.5)
       this.minesGame = { stake, count, mines: new Set(idxs.slice(0, count)), revealed: [] }
       this.save()
@@ -840,6 +965,16 @@ class LocalBrowserEngine {
       const tile = Number(body.tile)
       if (g.mines.has(tile)) {
         this.minesGame = null
+        this.db.gameRounds.unshift({
+          id: `mn-${Date.now()}`,
+          user_id: user.id,
+          game_type: 'mines',
+          stake: g.stake,
+          payout: 0,
+          multiplier: 0,
+          created_at: Date.now(),
+        })
+        this.save()
         return { status: 'BUSTED', revealed: g.revealed, mines: Array.from(g.mines), user }
       }
       g.revealed.push(tile)
@@ -862,9 +997,20 @@ class LocalBrowserEngine {
       const mult = Math.floor((0.97 / surv) * 100) / 100
       const payout = Math.round(g.stake * mult * 100) / 100
       user.balance += payout
+      user.totalWon = (user.totalWon || 0) + payout
+      user.lastActiveAt = Date.now()
       const mines = Array.from(g.mines)
       const revealed = [...g.revealed]
       this.minesGame = null
+      this.db.gameRounds.unshift({
+        id: `mn-${Date.now()}`,
+        user_id: user.id,
+        game_type: 'mines',
+        stake: g.stake,
+        payout,
+        multiplier: mult,
+        created_at: Date.now(),
+      })
       this.save()
       return { status: 'CASHED', multiplier: mult, payout, mines, revealed, user }
     }
@@ -877,6 +1023,17 @@ class LocalBrowserEngine {
       const brier = Math.round((p - q.actual_outcome) ** 2 * 10000) / 10000
       const reward = Math.max(10, Math.round((0.35 - brier) * 200))
       user.balance += reward
+      user.totalWon = (user.totalWon || 0) + reward
+      user.lastActiveAt = Date.now()
+      this.db.gameRounds.unshift({
+        id: `cal-${Date.now()}`,
+        user_id: user.id,
+        game_type: 'calibration',
+        stake: 0,
+        payout: reward,
+        multiplier: 1,
+        created_at: Date.now(),
+      })
       this.save()
       return { actualOutcome: q.actual_outcome, brierScore: brier, rewardCC: reward, user }
     }
@@ -888,6 +1045,7 @@ class LocalBrowserEngine {
       }
     }
     if (path === '/api/strategist/config' && method === 'POST') {
+      if (user.role !== 'admin') throw new Error('Admin privileges required')
       Object.assign(this.db.config, body)
       this.save()
       return { config: this.db.config }

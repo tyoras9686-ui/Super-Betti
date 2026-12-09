@@ -569,8 +569,8 @@ export function createArenaApp({
           throw new Error(`Insufficient Curiosity Coins (balance: ${Math.floor(fresh?.balance ?? 0)} CC)`)
         }
         db.prepare(
-          'UPDATE users SET balance = balance - ? + ?, total_wagered = total_wagered + ?, total_won = total_won + ? WHERE id = ?'
-        ).run(cleanStake, payout, cleanStake, payout, user.id)
+          'UPDATE users SET balance = balance - ? + ?, total_wagered = total_wagered + ?, total_won = total_won + ?, last_active_at = ? WHERE id = ?'
+        ).run(cleanStake, payout, cleanStake, payout, now, user.id)
 
         db.prepare(
           `INSERT INTO game_rounds (
@@ -734,9 +734,10 @@ export function createArenaApp({
         if (!fresh || fresh.balance < cleanStake) {
           throw new Error(`Insufficient Curiosity Coins (balance: ${Math.floor(fresh?.balance ?? 0)} CC)`)
         }
-        db.prepare('UPDATE users SET balance = balance - ?, total_wagered = total_wagered + ? WHERE id = ?').run(
+        db.prepare('UPDATE users SET balance = balance - ?, total_wagered = total_wagered + ?, last_active_at = ? WHERE id = ?').run(
           cleanStake,
           cleanStake,
+          Date.now(),
           user.id
         )
         return db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)
@@ -975,11 +976,12 @@ export function createArenaApp({
       supply,
       recentRounds,
       recentBets,
-      botKeysHint: botKeys,
     })
   })
 
   app.post('/api/strategist/config', (req, res) => {
+    const admin = requireAdmin(req, res)
+    if (!admin) return
     const updates = req.body || {}
     const allowed = new Set([
       'spin_house_edge',

@@ -1,32 +1,65 @@
 rules_version = '2';
+
 service firebase.storage {
   match /b/{bucket}/o {
-    // User profile avatars: public read; owner can upload/replace images <= 2 MB or delete
-    match /avatars/{userId}/{allPaths=**} {
-      allow read: if true;
-      allow create, update: if request.auth != null
-        && request.auth.uid == userId
-        && request.resource != null
-        && request.resource.size < 2 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
-      allow delete: if request.auth != null && request.auth.uid == userId;
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
     }
 
-    // Market banners, cricket team graphics, & public assets (Admin SDK writes only)
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        request.auth.token.role == 'admin' ||
+        request.auth.uid == 'superadmin'
+      );
+    }
+
+    function isValidImageUpload(maxMb) {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= maxMb * 1024 * 1024
+        && request.resource.contentType != null
+        && request.resource.contentType.matches('image/(jpeg|jpg|png|webp|gif)');
+    }
+
+    // User profile avatars: public read; only owner (or admin) can upload <= 2 MB valid image or delete
+    match /avatars/{userId}/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if (isSignedIn() && request.auth.uid == userId || isAdmin())
+        && isValidImageUpload(2);
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+    }
+
+    // Play-Together room shared images/stickers: signed-in users can upload <= 3 MB images
+    match /rooms/{roomCode}/{allPaths=**} {
+      allow read: if isSignedIn() || isAdmin();
+      allow create, update: if isSignedIn()
+        && roomCode.matches('^[A-Z0-9_-]{4,16}$')
+        && isValidImageUpload(3);
+      allow delete: if isAdmin();
+    }
+
+    // Market banners, cricket logos, and public static assets (Admin / Backend SDK only)
     match /public/{allPaths=**} {
       allow read: if true;
-      allow write: if false;
+      allow write: if isAdmin();
     }
 
     match /markets/{marketId}/{allPaths=**} {
       allow read: if true;
-      allow write: if false;
+      allow write: if isAdmin();
     }
 
-    // Optional APK distribution folder (Admin SDK / Console upload only)
-    match /apk/{allPaths=**} {
+    // Android APK builds (Admin upload only, public read download)
+    match /apk/{fileName} {
       allow read: if true;
-      allow write: if false;
+      allow create, update: if isAdmin()
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 100 * 1024 * 1024
+        && fileName.matches('.*\\.apk$');
+      allow delete: if isAdmin();
     }
 
     // Default deny everything else

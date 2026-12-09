@@ -37,7 +37,10 @@ fun MarketsScreen(
     var stakeInput by remember { mutableStateOf("50") }
 
     val filteredMarkets = if (cricketOnly) markets.filter { it.category == "cricket" } else markets
-    val matchMarkets = markets.filter { it.matchId != null && it.slug.contains("winner") }.associateBy { it.matchId }
+    val matchMarkets = markets
+        .filter { it.matchId != null }
+        .sortedBy { if (it.slug.contains("winner")) 1 else 0 }
+        .associateBy { it.matchId }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
