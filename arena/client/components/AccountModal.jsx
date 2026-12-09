@@ -14,7 +14,9 @@ export function AccountModal({
   onProfileUpdated,
   onToast,
 }) {
-  const [tab, setTab] = useState(hasToken ? 'profile' : 'login')
+  const [tab, setTab] = useState(hasToken ? 'profile' : 'quickid')
+  const [quickId, setQuickId] = useState('')
+  const [quickName, setQuickName] = useState('')
   const [loginForm, setLoginForm] = useState({ identifier: '', password: '' })
   const [regForm, setRegForm] = useState({
     username: '',
@@ -84,17 +86,19 @@ export function AccountModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
       <div className="w-full max-w-lg rounded-2xl border border-ink-200 bg-canvas-0 p-5 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-ink-100 pb-3">
-          <div className="flex gap-2">
-            {['profile', 'history', 'login', 'register'].map((key) => (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-100 pb-3">
+          <div className="flex flex-wrap gap-1.5">
+            {['quickid', 'profile', 'history', 'login', 'register'].map((key) => (
               <button
                 key={key}
                 onClick={() => setTab(key)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                   tab === key ? 'bg-primary-600 text-white' : 'bg-ink-100 text-ink-700'
                 }`}
               >
-                {key === 'profile'
+                {key === 'quickid'
+                  ? 'ID Only'
+                  : key === 'profile'
                   ? t(lang, 'profile')
                   : key === 'history'
                   ? t(lang, 'history')
@@ -108,6 +112,56 @@ export function AccountModal({
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        {tab === 'quickid' && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              try {
+                const res = await api('/api/auth/quick-id', {
+                  method: 'POST',
+                  body: { playerId: quickId, displayName: quickName || quickId, preferredLang: lang },
+                })
+                onAuthSuccess(res)
+                onClose()
+                onToast(`Playing as ${res.user.displayName} (ID: ${res.user.id})`)
+              } catch (err) {
+                onToast(err.message, true)
+              }
+            }}
+            className="mt-4 space-y-3"
+          >
+            <div className="flex items-center justify-between text-xs text-ink-500">
+              <span>Enter or generate any Player ID to play with friends</span>
+              <button
+                type="button"
+                onClick={() => setQuickId(`sb_${Math.floor(1000 + Math.random() * 9000)}`)}
+                className="font-semibold text-primary-600 hover:underline"
+              >
+                Generate ID
+              </button>
+            </div>
+            <input
+              required
+              placeholder="Player ID (e.g. rohit_07 or sb_4821)"
+              value={quickId}
+              onChange={(e) => setQuickId(e.target.value)}
+              className="w-full rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2.5 text-sm text-ink-900"
+            />
+            <input
+              placeholder="Display Name (optional)"
+              value={quickName}
+              onChange={(e) => setQuickName(e.target.value)}
+              className="w-full rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2.5 text-sm text-ink-900"
+            />
+            <button
+              type="submit"
+              className="w-full rounded-xl bg-yes-600 py-2.5 text-sm font-bold text-white hover:bg-yes-500"
+            >
+              Play with This ID (+Ṁ2,500)
+            </button>
+          </form>
+        )}
 
         {tab === 'profile' && (
           <form onSubmit={submitProfile} className="mt-4 space-y-3">

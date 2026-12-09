@@ -11,6 +11,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.manifold.india.data.RoomItem
 import com.manifold.india.data.UserProfile
 import com.manifold.india.i18n.SUPPORTED_LANGUAGES
 import com.manifold.india.i18n.tr
@@ -23,18 +24,26 @@ fun AccountScreen(
     user: UserProfile?,
     lang: String,
     hasToken: Boolean,
+    rooms: List<RoomItem>,
     onChangeLang: (String) -> Unit,
+    onQuickId: suspend (String, String) -> Unit,
     onLogin: suspend (String, String) -> Unit,
     onRegister: suspend (String, String, String, String) -> Unit,
     onSaveProfile: suspend (String, String) -> Unit,
+    onCreateRoom: suspend (String) -> Unit,
+    onJoinRoom: suspend (String) -> Unit,
     onLogout: () -> Unit,
 ) {
-    var mode by remember(hasToken) { mutableStateOf(if (hasToken) "profile" else "login") }
+    var mode by remember(hasToken) { mutableStateOf(if (hasToken) "profile" else "id") }
+    var quickId by remember { mutableStateOf("") }
+    var quickName by remember { mutableStateOf("") }
     var identifier by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var displayName by remember(user?.displayName) { mutableStateOf(user?.displayName ?: "") }
     var email by remember { mutableStateOf("") }
+    var roomTitle by remember { mutableStateOf("") }
+    var joinCode by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
     Column(
@@ -44,28 +53,105 @@ fun AccountScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(tr(lang, "account"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        user?.let { u ->
+            Card(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(u.displayName, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("ID: ${u.id}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text("Ṁ${u.balance.toInt()}", color = ManifoldTealYes, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                }
+            }
+        }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("profile" to "Profile", "login" to tr(lang, "signIn"), "register" to tr(lang, "signUp")).forEach { (id, label) ->
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
+                "id" to "ID Only",
+                "rooms" to "Rooms",
+                "profile" to "Profile",
+                "login" to tr(lang, "signIn"),
+            ).forEach { (id, label) ->
                 FilterChip(
                     selected = mode == id,
                     onClick = { mode = id },
-                    label = { Text(label, fontSize = 12.sp) }
+                    label = { Text(label, fontSize = 11.sp) }
                 )
             }
         }
 
         when (mode) {
-            "profile" -> {
-                user?.let { u ->
-                    Card(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("@${u.username}", fontWeight = FontWeight.Bold)
-                            Text("Balance: Ṁ${u.balance.toInt()}", color = ManifoldTealYes, fontWeight = FontWeight.Bold)
+            "id" -> {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Play with Player ID", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    TextButton(onClick = { quickId = "sb_${(1000..9999).random()}" }) {
+                        Text("Generate ID")
+                    }
+                }
+                OutlinedTextField(
+                    value = quickId,
+                    onValueChange = { quickId = it },
+                    label = { Text("Player ID (e.g. rohit_07)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = quickName,
+                    onValueChange = { quickName = it },
+                    label = { Text("Display Name (optional)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = { scope.launch { onQuickId(quickId, quickName) } },
+                    colors = ButtonDefaults.buttonColors(containerColor = ManifoldTealYes),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Play with This ID (+Ṁ2,500)") }
+            }
+
+            "rooms" -> {
+                Text("Play Together Rooms", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = roomTitle,
+                        onValueChange = { roomTitle = it },
+                        label = { Text("Room Name") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(onClick = { scope.launch { onCreateRoom(roomTitle); roomTitle = "" } }) {
+                        Text("Create")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = joinCode,
+                        onValueChange = { joinCode = it },
+                        label = { Text("Code (IPL-7070)") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = { scope.launch { onJoinRoom(joinCode); joinCode = "" } },
+                        colors = ButtonDefaults.buttonColors(containerColor = ManifoldTealYes)
+                    ) { Text("Join") }
+                }
+                rooms.forEach { r ->
+                    Card(shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${r.title} (${r.code})", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text(r.members.joinToString(", "), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = { scope.launch { onJoinRoom(r.code) } }) { Text("Join") }
                         }
                     }
                 }
+            }
+
+            "profile" -> {
                 OutlinedTextField(
                     value = displayName,
                     onValueChange = { displayName = it },
@@ -114,19 +200,12 @@ fun AccountScreen(
                     onClick = { scope.launch { onLogin(identifier, password) } },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(tr(lang, "signIn")) }
-            }
 
-            "register" -> {
+                HorizontalDivider()
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
-                    label = { Text("Username") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = displayName,
-                    onValueChange = { displayName = it },
-                    label = { Text("Full Name") },
+                    label = { Text("New Username") },
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -135,18 +214,11 @@ fun AccountScreen(
                     label = { Text("Email (optional)") },
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("Password (min 6 chars)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
-                )
                 Button(
-                    onClick = { scope.launch { onRegister(username, displayName, email, password) } },
+                    onClick = { scope.launch { onRegister(username, displayName.ifBlank { username }, email, password) } },
                     colors = ButtonDefaults.buttonColors(containerColor = ManifoldTealYes),
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("${tr(lang, "signUp")} (+Ṁ2,500)") }
+                ) { Text(tr(lang, "signUp")) }
             }
         }
     }

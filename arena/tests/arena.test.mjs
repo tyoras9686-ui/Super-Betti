@@ -278,6 +278,38 @@ test('End-to-end HTTP API: Cricket, No-Politics guard, Spin, Aviator, Mines, Bot
     })
     assert.equal(hist.status, 200)
     assert.ok(Array.isArray(hist.data.txns) && hist.data.txns.length >= 1)
+
+    // 10. Quick ID-only account creation, Player lookup, Play Together Rooms, & Bookie odds
+    const quick = await req('/api/auth/quick-id', {
+      method: 'POST',
+      body: { playerId: 'rohit_45', displayName: 'Rohit 45' },
+    })
+    assert.equal(quick.status, 201)
+    assert.equal(quick.data.user.id, 'rohit_45')
+    assert.equal(quick.data.user.balance, 2500)
+
+    const lookup = await req('/api/players/rohit_45')
+    assert.equal(lookup.status, 200)
+    assert.equal(lookup.data.player.displayName, 'Rohit 45')
+
+    const roomCreate = await req('/api/rooms', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${quick.data.token}` },
+      body: { title: 'IPL Watch Room' },
+    })
+    assert.equal(roomCreate.status, 201)
+    assert.ok(roomCreate.data.room.code.startsWith('SB-'))
+
+    const roomJoin = await req(`/api/rooms/${roomCreate.data.room.code}/join`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${login.data.token}` },
+    })
+    assert.equal(roomJoin.status, 200)
+    assert.equal(roomJoin.data.room.members.length, 2)
+
+    const mktList = await req('/api/markets?category=cricket')
+    assert.ok(mktList.data.markets[0].bookie.backYes >= 1.02)
+    assert.ok(mktList.data.markets[0].bookie.overroundPct >= 100)
   } finally {
     await srv.close()
   }

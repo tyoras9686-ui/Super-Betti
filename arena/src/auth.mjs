@@ -90,6 +90,45 @@ export function loginUser(db, { identifier, password }) {
   return { user, token: session.token, expiresAt: session.expiresAt }
 }
 
+export function loginByIdOnly(db, { playerId, displayName, preferredLang = 'en' }) {
+  const cleanId = String(playerId || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '')
+  if (cleanId.length < 3 || cleanId.length > 24) {
+    throw new Error('Player ID must be 3–24 letters, numbers, - or _')
+  }
+  const lang = ['en', 'hi', 'ta', 'te'].includes(preferredLang) ? preferredLang : 'en'
+
+  return withTransaction(db, () => {
+    let user = db
+      .prepare('SELECT * FROM users WHERE lower(id) = ? OR lower(username) = ? LIMIT 1')
+      .get(cleanId, cleanId)
+
+    if (!user) {
+      const now = Date.now()
+      const startBalance = 2500
+      const cleanName = String(displayName || cleanId.toUpperCase()).trim().slice(0, 40)
+      db.prepare(`
+        INSERT INTO users (
+          id, username, display_name, preferred_lang,
+          balance, is_bot, role, last_refill_at, session_started_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, 0, 'player', ?, ?, ?)
+      `).run(cleanId, cleanId, cleanName, lang, startBalance, now, now, now)
+
+      db.prepare(`
+        INSERT INTO txns (id, from_id, to_id, amount, category, meta_json, created_at)
+        VALUES (?, 'BANK', ?, ?, 'SIGNUP_BONUS', '{}', ?)
+      `).run(`txn-${crypto.randomUUID().slice(0, 8)}`, cleanId, startBalance, now)
+
+      user = db.prepare('SELECT * FROM users WHERE id = ?').get(cleanId)
+    }
+
+    const session = issueSession(db, user.id)
+    return { user, token: session.token, expiresAt: session.expiresAt, isNew: true }
+  })
+}
+
 export function updateProfile(db, userId, { displayName, bio, preferredLang, avatarUrl }) {
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId)
   if (!user) throw new Error('User not found')

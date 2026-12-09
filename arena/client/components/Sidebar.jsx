@@ -12,6 +12,7 @@ import {
   TrendingUp,
   Trophy,
   UserCircle2,
+  Users,
 } from 'lucide-react'
 import { LANGUAGES, t } from '../i18n'
 
@@ -41,6 +42,7 @@ const NAV_ITEMS = [
   { id: 'spin', key: 'spin', icon: Disc },
   { id: 'aviator', key: 'aviator', icon: Plane },
   { id: 'mines', key: 'mines', icon: Grid3X3 },
+  { id: 'together', key: 'together', icon: Users },
   { id: 'leaderboard', key: 'leaderboard', icon: Trophy },
   { id: 'console', key: 'console', icon: SlidersHorizontal },
 ]
@@ -160,7 +162,7 @@ export function MobileBottomBar({ activeTab, setActiveTab, lang }) {
     { id: 'cricket', key: 'cricket', icon: Flame },
     { id: 'spin', key: 'spin', icon: Disc },
     { id: 'aviator', key: 'aviator', icon: Plane },
-    { id: 'mines', key: 'mines', icon: Grid3X3 },
+    { id: 'together', key: 'together', icon: Users },
   ]
   return (
     <nav className="fixed bottom-0 left-0 right-0 z-30 flex border-t border-ink-200 bg-canvas-0 px-1 py-1 lg:hidden">

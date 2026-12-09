@@ -26,6 +26,16 @@ data class CricketMatch(
     val ballsB: Int,
     val fairWinProbA: Double,
     val lastBallEvent: String,
+    val crr: Double = 0.0,
+    val rrr: Double? = null,
+    val recentBalls: List<String> = emptyList(),
+)
+
+data class RoomItem(
+    val code: String,
+    val title: String,
+    val hostUserId: String,
+    val members: List<String>,
 )
 
 data class MarketItem(
@@ -36,6 +46,9 @@ data class MarketItem(
     val description: String,
     val matchId: String?,
     val prob: Double,
+    val backYes: Double = 2.0,
+    val layYes: Double = 2.04,
+    val backNo: Double = 2.0,
     val volume: Double,
     val isResolved: Boolean,
     val resolution: String?,

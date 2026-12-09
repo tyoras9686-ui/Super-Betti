@@ -77,6 +77,16 @@ function getSpinConfig(riskMode = 'balanced', houseEdge = 0.04) {
   }
 }
 
+function computeBookieQuote(prob) {
+  const p = Math.max(0.02, Math.min(0.98, prob))
+  const spread = 0.015
+  const backYes = Math.max(1.02, Math.round((1 / Math.min(0.98, p + spread)) * 100) / 100)
+  const layYes = Math.max(1.03, Math.round((1 / Math.max(0.02, p - spread)) * 100) / 100)
+  const backNo = Math.max(1.02, Math.round((1 / Math.min(0.98, 1 - p + spread)) * 100) / 100)
+  const overroundPct = Math.round((1 / backYes + 1 / backNo) * 1000) / 10
+  return { backYes, layYes, backNo, overroundPct }
+}
+
 function getCpmmProb(yes, no) {
   return no / (yes + no)
 }
@@ -113,6 +123,7 @@ function createInitialState() {
       poolNo,
       p: 0.5,
       prob,
+      bookie: computeBookieQuote(prob),
       liquidity,
       volume: Math.round(liquidity * 0.45),
       isResolved: false,
@@ -201,6 +212,19 @@ function createInitialState() {
       },
     ],
     markets: mkts,
+    rooms: [
+      {
+        code: 'IPL-7070',
+        title: 'Wankhede MI vs CSK Watch Party',
+        hostUserId: 'p-rohan',
+        category: 'cricket',
+        members: [
+          { id: 'p-rohan', username: 'rohan_mehta', displayName: 'Rohan Mehta' },
+          { id: 'p-ananya', username: 'ananya_v', displayName: 'Ananya Verma' },
+        ],
+        createdAt: now,
+      },
+    ],
     positions: [],
     recentBets: [
       { id: 'b1', display_name: 'Rohan Mehta', outcome: 'YES', amount: 120, question: 'IPL LIVE: Will Mumbai Indians beat Chennai Super Kings?' },
@@ -419,6 +443,7 @@ class LocalBrowserEngine {
     mkt.poolYes = outcome === 'YES' ? y - shares + amount : y + amount
     mkt.poolNo = outcome === 'YES' ? n + amount : n - shares + amount
     mkt.prob = getCpmmProb(mkt.poolYes, mkt.poolNo)
+    mkt.bookie = computeBookieQuote(mkt.prob)
     mkt.volume += amount
     mkt.probHistory = [...mkt.probHistory.slice(-29), { x: Date.now(), y: mkt.prob }]
 
@@ -468,6 +493,63 @@ class LocalBrowserEngine {
       this.save()
       return { user, added: 1000 }
     }
+    if (path === '/api/auth/quick-id' && method === 'POST') {
+      const cleanId = String(body.playerId || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '')
+      if (cleanId.length < 3) throw new Error('Player ID must be at least 3 characters')
+      let found = this.db.users.find((u) => u.id === cleanId || u.username === cleanId)
+      if (!found) {
+        found = {
+          id: cleanId,
+          username: cleanId,
+          displayName: String(body.displayName || cleanId.toUpperCase()).trim(),
+          preferredLang: body.preferredLang || 'en',
+          bio: '',
+          balance: 2500,
+          role: 'player',
+          totalWagered: 0,
+          totalWon: 0,
+        }
+        this.db.users.push(found)
+        this.save()
+      }
+      return { user: found, token: `local_${found.id}` }
+    }
+    if (path.startsWith('/api/players/')) {
+      const pid = path.split('/')[3]?.toLowerCase()
+      const found = this.db.users.find((u) => u.id.toLowerCase() === pid || u.username.toLowerCase() === pid)
+      if (!found) throw new Error('Player ID not found')
+      return { player: found }
+    }
+    if (path === '/api/rooms' && method === 'GET') {
+      return { rooms: this.db.rooms || [] }
+    }
+    if (path === '/api/rooms' && method === 'POST') {
+      const code = `SB-${Math.floor(1000 + Math.random() * 9000)}`
+      const room = {
+        code,
+        title: body.title || `${user.displayName}'s Match Room`,
+        hostUserId: user.id,
+        category: body.category || 'cricket',
+        members: [{ id: user.id, username: user.username, displayName: user.displayName }],
+        createdAt: Date.now(),
+      }
+      this.db.rooms = [room, ...(this.db.rooms || [])]
+      this.save()
+      return { room }
+    }
+    if (path.startsWith('/api/rooms/') && path.endsWith('/join') && method === 'POST') {
+      const code = path.split('/')[3]?.toUpperCase()
+      const room = (this.db.rooms || []).find((r) => r.code === code)
+      if (!room) throw new Error('Room code not found')
+      if (!room.members.some((m) => m.id === user.id)) {
+        room.members.push({ id: user.id, username: user.username, displayName: user.displayName })
+        this.save()
+      }
+      return { room }
+    }
     if (path === '/api/auth/register' && method === 'POST') {
       const id = `usr-${Date.now().toString(36)}`
       const newU = {
@@ -504,7 +586,17 @@ class LocalBrowserEngine {
       return { bets: this.db.recentBets.slice(0, 10), games: this.db.gameRounds.slice(0, 10), txns: [] }
     }
     if (path === '/api/cricket/matches') {
-      return { matches: this.db.matches }
+      return {
+        matches: this.db.matches.map((m) => {
+          const balls = m.innings === 1 ? m.balls_a : m.balls_b
+          const runs = m.innings === 1 ? m.score_a : m.score_b
+          const crr = balls > 0 ? Number(((runs / balls) * 6).toFixed(2)) : 0
+          const ballsLeft = Math.max(1, 120 - m.balls_b)
+          const rrr = m.innings === 2 && m.target ? Number((Math.max(0, m.target - m.score_b) / (ballsLeft / 6)).toFixed(2)) : null
+          const projectedScore = m.innings === 1 && m.balls_a > 0 ? Math.round((m.score_a / m.balls_a) * 120) : m.target
+          return { ...m, recentBalls: m.recentBalls || ['1', '4', '•', '6', '2', '1'], crr, rrr, projectedScore }
+        }),
+      }
     }
     if (path === '/api/cricket/matches/spawn' && method === 'POST') {
       const m = {
@@ -551,6 +643,7 @@ class LocalBrowserEngine {
         poolNo,
         p: 0.5,
         prob: body.initialProb || 0.5,
+        bookie: computeBookieQuote(body.initialProb || 0.5),
         liquidity: 1000,
         volume: 0,
         isResolved: false,

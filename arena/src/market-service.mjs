@@ -8,11 +8,22 @@ import {
 
 const ALLOWED_CATEGORIES = new Set(['cricket', 'sharemarket', 'curiosity'])
 
+export function computeBookieQuote(prob) {
+  const p = Math.max(0.02, Math.min(0.98, prob))
+  const spread = 0.015
+  const backYes = Math.max(1.02, Math.round((1 / Math.min(0.98, p + spread)) * 100) / 100)
+  const layYes = Math.max(1.03, Math.round((1 / Math.max(0.02, p - spread)) * 100) / 100)
+  const backNo = Math.max(1.02, Math.round((1 / Math.min(0.98, 1 - p + spread)) * 100) / 100)
+  const overroundPct = Math.round(((1 / backYes + 1 / backNo) * 100) * 10) / 10
+  return { backYes, layYes, backNo, overroundPct }
+}
+
 export function formatMarketRow(row) {
   const pool = { YES: row.pool_yes, NO: row.pool_no }
   const prob = row.is_resolved && row.resolution_prob != null
     ? row.resolution_prob
     : getCpmmProbability(pool, row.p)
+  const bookie = computeBookieQuote(prob)
   return {
     id: row.id,
     slug: row.slug,
@@ -24,6 +35,7 @@ export function formatMarketRow(row) {
     poolNo: row.pool_no,
     p: row.p,
     prob,
+    bookie,
     liquidity: row.liquidity,
     volume: row.volume,
     isResolved: Boolean(row.is_resolved),

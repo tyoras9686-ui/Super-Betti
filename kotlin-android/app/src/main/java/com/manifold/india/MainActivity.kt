@@ -44,6 +44,7 @@ fun ManifoldIndiaApp() {
     var user by remember { mutableStateOf<UserProfile?>(null) }
     var matches by remember { mutableStateOf<List<CricketMatch>>(emptyList()) }
     var markets by remember { mutableStateOf<List<MarketItem>>(emptyList()) }
+    var rooms by remember { mutableStateOf<List<RoomItem>>(emptyList()) }
     var spinMode by remember { mutableStateOf("balanced") }
     var spinConfig by remember { mutableStateOf<SpinConfig?>(null) }
     var aviatorState by remember { mutableStateOf<AviatorState?>(null) }
@@ -55,6 +56,7 @@ fun ManifoldIndiaApp() {
                 user = api.getMe()
                 matches = api.getMatches()
                 markets = api.getMarkets()
+                rooms = api.getRooms()
                 spinConfig = api.getSpinConfig(spinMode)
                 val (av, hist) = api.getAviatorState()
                 aviatorState = av
@@ -133,7 +135,11 @@ fun ManifoldIndiaApp() {
             }
         }
     ) { padding ->
-        Box(modifier = Modifier.padding(padding)) {
+        Box(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentAlignment = androidx.compose.ui.Alignment.TopCenter
+        ) {
+            Box(modifier = Modifier.widthIn(max = 720.dp).fillMaxSize()) {
             when (tab) {
                 0, 1 -> MarketsScreen(
                     matches = matches,
@@ -206,7 +212,14 @@ fun ManifoldIndiaApp() {
                     user = user,
                     lang = lang,
                     hasToken = !api.authToken.isNullOrBlank(),
+                    rooms = rooms,
                     onChangeLang = { next -> lang = next },
+                    onQuickId = { pid, dname ->
+                        runCatching {
+                            user = api.quickLoginById(pid, dname, lang)
+                            refreshAll()
+                        }.onFailure { snackbarHostState.showSnackbar(it.message ?: "ID login failed") }
+                    },
                     onLogin = { id, pw ->
                         runCatching {
                             user = api.login(id, pw)
@@ -226,12 +239,27 @@ fun ManifoldIndiaApp() {
                             snackbarHostState.showSnackbar("Saved")
                         }.onFailure { snackbarHostState.showSnackbar(it.message ?: "Save failed") }
                     },
+                    onCreateRoom = { title ->
+                        runCatching {
+                            val r = api.createRoom(title)
+                            refreshAll()
+                            snackbarHostState.showSnackbar("Room ${r.code} created")
+                        }.onFailure { snackbarHostState.showSnackbar(it.message ?: "Room failed") }
+                    },
+                    onJoinRoom = { code ->
+                        runCatching {
+                            val r = api.joinRoom(code)
+                            refreshAll()
+                            snackbarHostState.showSnackbar("Joined ${r.code}")
+                        }.onFailure { snackbarHostState.showSnackbar(it.message ?: "Join failed") }
+                    },
                     onLogout = {
                         api.authToken = null
                         api.userId = "player-you"
                         refreshAll()
                     }
                 )
+            }
             }
         }
     }

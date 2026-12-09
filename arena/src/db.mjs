@@ -45,6 +45,15 @@ export function createDatabase(dbPath = path.join(process.cwd(), 'data', 'arena.
       FOREIGN KEY (user_id) REFERENCES users(id)
     );
 
+    CREATE TABLE IF NOT EXISTS rooms (
+      code TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      host_user_id TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'cricket',
+      members_json TEXT NOT NULL DEFAULT '[]',
+      created_at INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS cricket_matches (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
@@ -172,6 +181,11 @@ export function createDatabase(dbPath = path.join(process.cwd(), 'data', 'arena.
     if (!existingCols.has(col)) {
       db.exec(sql)
     }
+  }
+
+  const matchCols = new Set(db.prepare('PRAGMA table_info(cricket_matches)').all().map((r) => r.name))
+  if (!matchCols.has('recent_balls_json')) {
+    db.exec("ALTER TABLE cricket_matches ADD COLUMN recent_balls_json TEXT NOT NULL DEFAULT '[\"1\",\"4\",\"•\",\"6\",\"2\",\"1\"]'")
   }
 
   return db

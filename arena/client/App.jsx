@@ -6,6 +6,7 @@ import { AviatorGame } from './components/AviatorGame'
 import { BetModal } from './components/BetModal'
 import { FeedContractCard } from './components/FeedContractCard'
 import { MinesGame } from './components/MinesGame'
+import { PlayTogetherPanel } from './components/PlayTogetherPanel'
 import { ManifoldCraneLogo, MobileBottomBar, Sidebar } from './components/Sidebar'
 import { SpinWheelGame } from './components/SpinWheelGame'
 import { SportsMatchCard } from './components/SportsMatchCard'
@@ -213,6 +214,36 @@ export function App() {
         </div>
       </div>
 
+      {/* Responsive Mobile & Tablet Horizontal Pills */}
+      <div className="flex gap-1.5 overflow-x-auto border-b border-ink-100 bg-canvas-0 px-3 py-2 lg:hidden">
+        {[
+          ['home', t(lang, 'home')],
+          ['cricket', t(lang, 'cricket')],
+          ['sharemarket', t(lang, 'sharemarket')],
+          ['spin', t(lang, 'spin')],
+          ['aviator', t(lang, 'aviator')],
+          ['mines', t(lang, 'mines')],
+          ['together', t(lang, 'together')],
+          ['leaderboard', t(lang, 'leaderboard')],
+        ].map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => setActiveTab(id)}
+            className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition ${
+              activeTab === id ? 'bg-primary-600 text-white' : 'bg-ink-100 text-ink-700'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+        <button
+          onClick={() => setCreateOpen(true)}
+          className="shrink-0 rounded-full bg-yes-600 px-3 py-1 text-xs font-semibold text-white"
+        >
+          + {t(lang, 'createMarket')}
+        </button>
+      </div>
+
       <div className="mx-auto max-w-[1440px] lg:grid lg:grid-cols-12 lg:gap-4 lg:px-4">
         <Sidebar
           activeTab={activeTab}
@@ -336,6 +367,19 @@ export function App() {
 
           {activeTab === 'mines' && (
             <MinesGame api={api} onUserUpdate={setUser} onToast={toast} />
+          )}
+
+          {activeTab === 'together' && (
+            <PlayTogetherPanel
+              api={api}
+              user={user}
+              onAuthSuccess={(res) => {
+                localStorage.setItem('sb_token', res.token)
+                setSessionToken(res.token)
+                setUser(res.user)
+              }}
+              onToast={toast}
+            />
           )}
 
           {activeTab === 'leaderboard' && (

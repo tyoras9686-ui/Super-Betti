@@ -40,12 +40,15 @@ export function FeedContractCard({ market, position, isAdmin, onOpenBet, onResol
 
   return (
     <div className="group rounded-xl border border-ink-200 bg-canvas-0 p-4 transition hover:border-primary-400/60">
-      <div className="mb-2 flex items-center justify-between gap-2 text-xs text-ink-500">
-        <div className="flex items-center gap-2">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-500">
+        <div className="flex flex-wrap items-center gap-2">
           <span className={`rounded-full px-2.5 py-0.5 font-medium ${badge.cls}`}>{badge.label}</span>
           <span className="flex items-center gap-1">
             <BarChart2 className="h-3.5 w-3.5" />
             Ṁ{Math.round(market.volume).toLocaleString('en-IN')} vol
+          </span>
+          <span className="rounded bg-ink-100 px-1.5 py-0.5 font-mono text-[11px] text-ink-600">
+            Liq Ṁ{Math.round(market.liquidity)} • Book {market.bookie?.overroundPct ?? 103}%
           </span>
         </div>
         {market.isResolved && (
@@ -93,13 +96,13 @@ export function FeedContractCard({ market, position, isAdmin, onOpenBet, onResol
               onClick={() => onOpenBet(market, 'YES')}
               className="rounded-lg border border-yes-500/50 px-3.5 py-1.5 text-xs font-semibold text-yes-600 transition hover:bg-yes-500 hover:text-white"
             >
-              Bet Yes
+              Bet Yes ({market.bookie?.backYes ?? (1 / Math.max(0.05, market.prob)).toFixed(2)}x)
             </button>
             <button
               onClick={() => onOpenBet(market, 'NO')}
               className="rounded-lg border border-no-500/50 px-3.5 py-1.5 text-xs font-semibold text-no-600 transition hover:bg-no-500 hover:text-white"
             >
-              Bet No
+              Bet No ({market.bookie?.backNo ?? (1 / Math.max(0.05, 1 - market.prob)).toFixed(2)}x)
             </button>
           </div>
 

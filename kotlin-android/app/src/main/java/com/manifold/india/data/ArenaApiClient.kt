@@ -71,6 +71,8 @@ class ArenaApiClient(
         val arr = getJson("/api/cricket/matches").getJSONArray("matches")
         List(arr.length()) { i ->
             val m = arr.getJSONObject(i)
+            val rbArr = m.optJSONArray("recentBalls")
+            val recent = if (rbArr != null) List(rbArr.length()) { j -> rbArr.getString(j) } else emptyList()
             CricketMatch(
                 id = m.getString("id"),
                 title = m.getString("title"),
@@ -89,6 +91,9 @@ class ArenaApiClient(
                 ballsB = m.getInt("balls_b"),
                 fairWinProbA = m.getDouble("fair_win_prob_a"),
                 lastBallEvent = m.getString("last_ball_event"),
+                crr = m.optDouble("crr", 0.0),
+                rrr = if (m.isNull("rrr")) null else m.optDouble("rrr"),
+                recentBalls = recent,
             )
         }
     }
@@ -107,6 +112,7 @@ class ArenaApiClient(
             val hist = if (histArr != null) {
                 List(histArr.length()) { j -> histArr.getJSONObject(j).getDouble("y") }
             } else emptyList()
+            val bookie = m.optJSONObject("bookie")
             MarketItem(
                 id = m.getString("id"),
                 slug = m.getString("slug"),
@@ -115,6 +121,9 @@ class ArenaApiClient(
                 description = m.optString("description", ""),
                 matchId = if (m.isNull("matchId")) null else m.optString("matchId"),
                 prob = m.getDouble("prob"),
+                backYes = bookie?.optDouble("backYes", 2.0) ?: 2.0,
+                layYes = bookie?.optDouble("layYes", 2.04) ?: 2.04,
+                backNo = bookie?.optDouble("backNo", 2.0) ?: 2.0,
                 volume = m.getDouble("volume"),
                 isResolved = m.getBoolean("isResolved"),
                 resolution = if (m.isNull("resolution")) null else m.optString("resolution"),
@@ -213,6 +222,47 @@ class ArenaApiClient(
 
     suspend fun cashoutMines(): JSONObject = withContext(Dispatchers.IO) {
         postJson("/api/games/mines/cashout", JSONObject())
+    }
+
+    suspend fun quickLoginById(playerId: String, displayName: String, lang: String): UserProfile =
+        withContext(Dispatchers.IO) {
+            val res = postJson(
+                "/api/auth/quick-id",
+                JSONObject()
+                    .put("playerId", playerId)
+                    .put("displayName", displayName)
+                    .put("preferredLang", lang)
+            )
+            authToken = res.getString("token")
+            val u = parseUser(res.getJSONObject("user"))
+            userId = u.id
+            u
+        }
+
+    suspend fun getRooms(): List<RoomItem> = withContext(Dispatchers.IO) {
+        val arr = getJson("/api/rooms").getJSONArray("rooms")
+        List(arr.length()) { i -> parseRoom(arr.getJSONObject(i)) }
+    }
+
+    suspend fun createRoom(title: String): RoomItem = withContext(Dispatchers.IO) {
+        parseRoom(postJson("/api/rooms", JSONObject().put("title", title)).getJSONObject("room"))
+    }
+
+    suspend fun joinRoom(code: String): RoomItem = withContext(Dispatchers.IO) {
+        parseRoom(postJson("/api/rooms/${code.trim().uppercase()}/join", JSONObject()).getJSONObject("room"))
+    }
+
+    private fun parseRoom(r: JSONObject): RoomItem {
+        val memArr = r.optJSONArray("members")
+        val names = if (memArr != null) {
+            List(memArr.length()) { i -> memArr.getJSONObject(i).optString("displayName") }
+        } else emptyList()
+        return RoomItem(
+            code = r.getString("code"),
+            title = r.getString("title"),
+            hostUserId = r.getString("hostUserId"),
+            members = names,
+        )
     }
 
     suspend fun register(username: String, displayName: String, email: String, password: String, lang: String): UserProfile =

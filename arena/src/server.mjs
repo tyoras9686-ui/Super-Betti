@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import express from 'express'
 import { WebSocketServer } from 'ws'
 import { AviatorEngine } from './aviator-service.mjs'
-import { getUserHistory, loginUser, registerUser, updateProfile } from './auth.mjs'
+import { getUserHistory, loginByIdOnly, loginUser, registerUser, updateProfile } from './auth.mjs'
 import { BotWorkerService } from './bots.mjs'
 import {
   advanceCricketBall,
@@ -149,6 +149,81 @@ export function createArenaApp({
   })
 
   // --- Accounts & Auth Endpoints ---
+  app.post('/api/auth/quick-id', (req, res) => {
+    try {
+      const result = loginByIdOnly(db, req.body || {})
+      res.status(201).json({
+        user: formatPublicUser(result.user),
+        token: result.token,
+        expiresAt: result.expiresAt,
+      })
+    } catch (err) {
+      res.status(400).json({ error: err.message })
+    }
+  })
+
+  app.get('/api/players/:playerId', (req, res) => {
+    const clean = String(req.params.playerId || '').trim().toLowerCase()
+    const u = db
+      .prepare('SELECT * FROM users WHERE lower(id) = ? OR lower(username) = ? LIMIT 1')
+      .get(clean, clean)
+    if (!u) return res.status(404).json({ error: 'Player ID not found' })
+    res.json({ player: formatPublicUser(u) })
+  })
+
+  app.get('/api/rooms', (_req, res) => {
+    const rows = db.prepare('SELECT * FROM rooms ORDER BY created_at DESC LIMIT 20').all()
+    res.json({
+      rooms: rows.map((r) => ({
+        code: r.code,
+        title: r.title,
+        hostUserId: r.host_user_id,
+        category: r.category,
+        members: JSON.parse(r.members_json || '[]'),
+        createdAt: r.created_at,
+      })),
+    })
+  })
+
+  app.post('/api/rooms', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const code = `SB-${Math.floor(1000 + Math.random() * 9000)}`
+    const title = String(req.body?.title || `${user.display_name}'s Match Room`).slice(0, 50)
+    const category = String(req.body?.category || 'cricket')
+    const members = [{ id: user.id, username: user.username, displayName: user.display_name }]
+    const now = Date.now()
+    db.prepare(
+      'INSERT INTO rooms (code, title, host_user_id, category, members_json, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(code, title, user.id, category, JSON.stringify(members), now)
+    const room = { code, title, hostUserId: user.id, category, members, createdAt: now }
+    broadcast('room:update', room)
+    res.status(201).json({ room })
+  })
+
+  app.post('/api/rooms/:code/join', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const code = String(req.params.code || '').trim().toUpperCase()
+    const row = db.prepare('SELECT * FROM rooms WHERE code = ?').get(code)
+    if (!row) return res.status(404).json({ error: 'Room code not found' })
+    const members = JSON.parse(row.members_json || '[]')
+    if (!members.some((m) => m.id === user.id)) {
+      members.push({ id: user.id, username: user.username, displayName: user.display_name })
+      db.prepare('UPDATE rooms SET members_json = ? WHERE code = ?').run(JSON.stringify(members), code)
+    }
+    const room = {
+      code: row.code,
+      title: row.title,
+      hostUserId: row.host_user_id,
+      category: row.category,
+      members,
+      createdAt: row.created_at,
+    }
+    broadcast('room:update', room)
+    res.json({ room })
+  })
+
   app.post('/api/auth/register', (req, res) => {
     try {
       const result = registerUser(db, req.body || {})

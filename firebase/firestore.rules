@@ -72,6 +72,48 @@ service cloud.firestore {
     // Document ID: {key}
     // Fields: key, value (backend/Admin SDK only; all client read/write denied)
     //
+    // Collection: rooms
+    // Document ID: {roomCode} (4..16 chars matching ^[A-Z0-9_-]{4,16}$)
+    // Fields:
+    //   - roomCode: string (required, matches document ID & ^[A-Z0-9_-]{4,16}$, immutable)
+    //   - hostPlayerId: string (required, 3..24 chars matching ^[a-zA-Z0-9_-]{3,24}$, immutable)
+    //   - members: list (required, <= 20 entries)
+    //   - updatedAt: number (required, >= 0)
+    //   - title: string (optional, 1..80 chars)
+    //   - category: string (optional, 1..32 chars)
+    //   - status: string (optional, 'open'|'active'|'locked'|'closed'|'finished')
+    //   - mode: string (optional, 1..32 chars)
+    //   - matchId: string (optional, 0..64 chars)
+    //   - marketId: string (optional, 0..64 chars)
+    //   - stake: number (optional, 0..1000000)
+    //   - hostUid: string (optional, 0..128 chars, immutable)
+    //   - hostDisplayName: string (optional, 1..40 chars)
+    //   - createdAt: number (optional, >= 0, immutable)
+    //   - expiresAt: number (optional, >= 0)
+    //   - active: bool (optional)
+    //
+    // Subcollection: rooms/{roomCode}/events
+    // Document ID: {eventId}
+    // Fields:
+    //   - type / eventType: string (required, 1..40 chars, immutable)
+    //   - createdAt / updatedAt: number (at least one required, >= 0; createdAt immutable)
+    //   - id, roomCode, playerId, senderPlayerId, targetPlayerId, hostPlayerId,
+    //     displayName, message, text, outcome, choice, marketId, matchId,
+    //     amount, stake, payout, multiplier, status, payload, payloadJson, members
+    //
+    // Collection: player_profiles
+    // Document ID: {playerId} (3..24 chars matching ^[a-zA-Z0-9_-]{3,24}$)
+    // IMPORTANT: Publicly readable for Play-by-ID friend lookup; MUST NOT store PII.
+    // Fields:
+    //   - playerId: string (required, matches document ID & ^[a-zA-Z0-9_-]{3,24}$, immutable)
+    //   - displayName: string (required, 1..40 chars)
+    //   - preferredLang: string (required, 'en'|'hi'|'ta'|'te')
+    //   - ownerUid: string (required, 1..128 chars, immutable)
+    //   - bio: string (optional, 0..160 chars)
+    //   - avatarUrl: string (optional, "" or http(s):// URL, 0..300 chars)
+    //   - balance: number (optional, 0..10000 on create; non-negative & bounded on owner update)
+    //   - totalWagered, totalWon, wins, losses, isOnline, lastRoomCode, createdAt, updatedAt (optional)
+    //
     // ===============================================================
 
     // ===============================================================
@@ -90,6 +132,10 @@ service cloud.firestore {
       return request.resource.data.keys().hasAll(fields);
     }
 
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
     function validStringLength(field, minLen, maxLen) {
       return request.resource.data[field] is string
         && request.resource.data[field].size() >= minLen
@@ -103,6 +149,22 @@ service cloud.firestore {
             && request.resource.data[field].size() <= maxLen);
     }
 
+    function isValidOptionalNumber(field, minVal, maxVal) {
+      return !(field in request.resource.data)
+        || (request.resource.data[field] is number
+            && request.resource.data[field] >= minVal
+            && request.resource.data[field] <= maxVal);
+    }
+
+    function isValidOptionalBool(field) {
+      return !(field in request.resource.data)
+        || request.resource.data[field] is bool;
+    }
+
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
     function isValidUrl(url) {
       return url is string
         && (url.matches("^https://.*") || url.matches("^http://.*"));
@@ -114,6 +176,23 @@ service cloud.firestore {
 
     function isValidLanguage(lang) {
       return lang is string && lang in ['en', 'hi', 'ta', 'te'];
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.matches('^[A-Z0-9_-]{4,16}$');
+    }
+
+    function isValidPlayerId(playerId) {
+      return playerId is string && playerId.matches('^[a-zA-Z0-9_-]{3,24}$');
+    }
+
+    function isValidRoomMembers(members) {
+      return isValidList(members, 20)
+        && (
+          members.size() == 0
+          || (members[0] is string && members[0].size() >= 1 && members[0].size() <= 64)
+          || (members[0] is map && members[0].keys().size() <= 10)
+        );
     }
 
     function isValidAvatarUrl() {
@@ -151,6 +230,186 @@ service cloud.firestore {
         && isValidOptionalString('bio', 0, 160)
         && isValidLanguage(request.resource.data.preferredLang)
         && isValidAvatarUrl();
+    }
+
+    function isValidRoom(roomCode) {
+      let allowedFields = [
+        'roomCode',
+        'hostPlayerId',
+        'members',
+        'updatedAt',
+        'title',
+        'category',
+        'status',
+        'mode',
+        'matchId',
+        'marketId',
+        'stake',
+        'hostUid',
+        'hostDisplayName',
+        'createdAt',
+        'expiresAt',
+        'active'
+      ];
+
+      return isValidRoomCode(roomCode)
+        && hasOnlyAllowedFields(allowedFields)
+        && hasRequiredFields(['roomCode', 'hostPlayerId', 'members', 'updatedAt'])
+        && request.resource.data.roomCode is string
+        && request.resource.data.roomCode == roomCode
+        && isValidPlayerId(request.resource.data.hostPlayerId)
+        && isValidRoomMembers(request.resource.data.members)
+        && request.resource.data.updatedAt is number
+        && request.resource.data.updatedAt >= 0
+        && request.resource.data.updatedAt <= 9999999999999
+        && isValidOptionalString('title', 1, 80)
+        && isValidOptionalString('category', 1, 32)
+        && (!('status' in request.resource.data)
+            || (request.resource.data.status is string
+                && request.resource.data.status in ['open', 'active', 'locked', 'closed', 'finished']))
+        && isValidOptionalString('mode', 1, 32)
+        && isValidOptionalString('matchId', 0, 64)
+        && isValidOptionalString('marketId', 0, 64)
+        && isValidOptionalNumber('stake', 0, 1000000)
+        && isValidOptionalString('hostUid', 0, 128)
+        && isValidOptionalString('hostDisplayName', 1, 40)
+        && isValidOptionalNumber('createdAt', 0, 9999999999999)
+        && isValidOptionalNumber('expiresAt', 0, 9999999999999)
+        && isValidOptionalBool('active');
+    }
+
+    function isValidRoomEvent(eventId, roomCode) {
+      let allowedFields = [
+        'id',
+        'roomCode',
+        'type',
+        'eventType',
+        'playerId',
+        'senderPlayerId',
+        'targetPlayerId',
+        'hostPlayerId',
+        'displayName',
+        'message',
+        'text',
+        'outcome',
+        'choice',
+        'marketId',
+        'matchId',
+        'amount',
+        'stake',
+        'payout',
+        'multiplier',
+        'status',
+        'payload',
+        'payloadJson',
+        'members',
+        'createdAt',
+        'updatedAt'
+      ];
+
+      return isValidRoomCode(roomCode)
+        && hasOnlyAllowedFields(allowedFields)
+        && (
+          ('type' in request.resource.data && validStringLength('type', 1, 40))
+          || ('eventType' in request.resource.data && validStringLength('eventType', 1, 40))
+        )
+        && (
+          ('createdAt' in request.resource.data
+            && request.resource.data.createdAt is number
+            && request.resource.data.createdAt >= 0
+            && request.resource.data.createdAt <= 9999999999999)
+          || ('updatedAt' in request.resource.data
+              && request.resource.data.updatedAt is number
+              && request.resource.data.updatedAt >= 0
+              && request.resource.data.updatedAt <= 9999999999999)
+        )
+        && (!('id' in request.resource.data)
+            || (request.resource.data.id is string && request.resource.data.id == eventId))
+        && (!('roomCode' in request.resource.data)
+            || (request.resource.data.roomCode is string && request.resource.data.roomCode == roomCode))
+        && (!('playerId' in request.resource.data) || isValidPlayerId(request.resource.data.playerId))
+        && (!('senderPlayerId' in request.resource.data) || isValidPlayerId(request.resource.data.senderPlayerId))
+        && (!('targetPlayerId' in request.resource.data) || isValidPlayerId(request.resource.data.targetPlayerId))
+        && (!('hostPlayerId' in request.resource.data) || isValidPlayerId(request.resource.data.hostPlayerId))
+        && isValidOptionalString('displayName', 1, 40)
+        && isValidOptionalString('message', 0, 280)
+        && isValidOptionalString('text', 0, 280)
+        && isValidOptionalString('outcome', 1, 24)
+        && isValidOptionalString('choice', 1, 24)
+        && isValidOptionalString('marketId', 0, 64)
+        && isValidOptionalString('matchId', 0, 64)
+        && isValidOptionalNumber('amount', 0, 1000000)
+        && isValidOptionalNumber('stake', 0, 1000000)
+        && isValidOptionalNumber('payout', 0, 10000000)
+        && isValidOptionalNumber('multiplier', 0, 10000)
+        && (!('status' in request.resource.data)
+            || (request.resource.data.status is string
+                && request.resource.data.status in ['pending', 'accepted', 'declined', 'active', 'settled', 'cancelled']))
+        && (!('payload' in request.resource.data)
+            || (request.resource.data.payload is map && request.resource.data.payload.keys().size() <= 8))
+        && isValidOptionalString('payloadJson', 0, 500)
+        && (!('members' in request.resource.data) || isValidRoomMembers(request.resource.data.members))
+        && isValidOptionalNumber('createdAt', 0, 9999999999999)
+        && isValidOptionalNumber('updatedAt', 0, 9999999999999);
+    }
+
+    function isValidPlayerProfileCommon(playerId) {
+      let allowedFields = [
+        'playerId',
+        'displayName',
+        'preferredLang',
+        'ownerUid',
+        'bio',
+        'avatarUrl',
+        'balance',
+        'totalWagered',
+        'totalWon',
+        'wins',
+        'losses',
+        'isOnline',
+        'lastRoomCode',
+        'createdAt',
+        'updatedAt'
+      ];
+
+      return isValidPlayerId(playerId)
+        && hasOnlyAllowedFields(allowedFields)
+        && hasRequiredFields(['playerId', 'displayName', 'preferredLang', 'ownerUid'])
+        && request.resource.data.playerId is string
+        && request.resource.data.playerId == playerId
+        && isValidPlayerId(request.resource.data.playerId)
+        && validStringLength('displayName', 1, 40)
+        && isValidLanguage(request.resource.data.preferredLang)
+        && validStringLength('ownerUid', 1, 128)
+        && isValidOptionalString('bio', 0, 160)
+        && isValidAvatarUrl()
+        && isValidOptionalNumber('totalWagered', 0, 100000000)
+        && isValidOptionalNumber('totalWon', 0, 100000000)
+        && isValidOptionalNumber('wins', 0, 1000000)
+        && isValidOptionalNumber('losses', 0, 1000000)
+        && isValidOptionalBool('isOnline')
+        && (!('lastRoomCode' in request.resource.data)
+            || request.resource.data.lastRoomCode == ''
+            || isValidRoomCode(request.resource.data.lastRoomCode))
+        && isValidOptionalNumber('createdAt', 0, 9999999999999)
+        && isValidOptionalNumber('updatedAt', 0, 9999999999999);
+    }
+
+    function isValidPlayerBalanceUpdate() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['balance'])
+        || (
+          request.resource.data.balance is number
+          && request.resource.data.balance >= 0
+          && request.resource.data.balance <= 1000000
+          && (
+            (!('balance' in resource.data) && request.resource.data.balance <= 10000)
+            || (
+              'balance' in resource.data
+              && resource.data.balance is number
+              && request.resource.data.balance <= resource.data.balance + 10000
+            )
+          )
+        );
     }
 
     // ===============================================================
@@ -206,6 +465,60 @@ service cloud.firestore {
     // House edge, bot parameters, and stake limits are strictly backend/Admin SDK only.
     match /strategy_config/{key} {
       allow read, write: if false;
+    }
+
+    // Multiplayer Play-by-ID rooms and friend challenge lobbies.
+    match /rooms/{roomCode} {
+      allow read: if isAuthenticated() || isValidRoomCode(roomCode);
+      allow create: if (isAuthenticated() || isValidRoomCode(roomCode))
+        && isValidRoom(roomCode)
+        && (!('hostUid' in request.resource.data)
+            || !isAuthenticated()
+            || request.resource.data.hostUid == request.auth.uid);
+      allow update: if (isAuthenticated() || isValidRoomCode(roomCode))
+        && isValidRoom(roomCode)
+        && areImmutableFieldsUnchanged(['roomCode', 'hostPlayerId', 'hostUid', 'createdAt']);
+      allow delete: if false;
+
+      // Room events & friend challenges scoped to an existing room.
+      match /events/{eventId} {
+        allow read: if isAuthenticated() || isValidRoomCode(roomCode);
+        allow create: if (isAuthenticated() || isValidRoomCode(roomCode))
+          && isValidRoomCode(roomCode)
+          && existsAfter(/databases/$(database)/documents/rooms/$(roomCode))
+          && isValidRoomEvent(eventId, roomCode);
+        allow update: if (isAuthenticated() || isValidRoomCode(roomCode))
+          && isValidRoomCode(roomCode)
+          && exists(/databases/$(database)/documents/rooms/$(roomCode))
+          && isValidRoomEvent(eventId, roomCode)
+          && areImmutableFieldsUnchanged([
+            'id',
+            'roomCode',
+            'type',
+            'eventType',
+            'playerId',
+            'senderPlayerId',
+            'createdAt'
+          ]);
+        allow delete: if false;
+      }
+    }
+
+    // Public Play-by-ID player directory (non-PII only) for friend lookup & challenges.
+    match /player_profiles/{playerId} {
+      allow read: if true;
+      allow create: if isValidPlayerProfileCommon(playerId)
+        && (!isAuthenticated() || request.resource.data.ownerUid == request.auth.uid)
+        && (!('balance' in request.resource.data)
+            || (request.resource.data.balance is number
+                && request.resource.data.balance >= 0
+                && request.resource.data.balance <= 10000));
+      allow update: if isAuthenticated()
+        && resource.data.ownerUid == request.auth.uid
+        && isValidPlayerProfileCommon(playerId)
+        && areImmutableFieldsUnchanged(['playerId', 'ownerUid', 'createdAt'])
+        && isValidPlayerBalanceUpdate();
+      allow delete: if false;
     }
 
     // ===============================================================

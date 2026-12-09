@@ -92,6 +92,15 @@ export function advanceCricketBall(db, matchId, forcedOutcome = null) {
   }
 
   const resolvedEvents = []
+  let recentBalls = []
+  try {
+    recentBalls = JSON.parse(match.recent_balls_json || '[]')
+  } catch {
+    recentBalls = []
+  }
+  const ballTag = isWicket ? 'W' : runs === 0 ? '•' : String(runs)
+  recentBalls = [...recentBalls, ballTag].slice(-6)
+  const recentBallsJson = JSON.stringify(recentBalls)
 
   if (isFirstInnings) {
     ballsA += 1
@@ -124,9 +133,9 @@ export function advanceCricketBall(db, matchId, forcedOutcome = null) {
     db.prepare(`
       UPDATE cricket_matches
       SET score_a = ?, wickets_a = ?, balls_a = ?, innings = ?, batting_team = ?,
-          target = ?, fair_win_prob_a = ?, last_ball_event = ?, updated_at = ?
+          target = ?, fair_win_prob_a = ?, last_ball_event = ?, recent_balls_json = ?, updated_at = ?
       WHERE id = ?
-    `).run(scoreA, wicketsA, ballsA, innings, battingTeam, target, fairWinProbA, eventText, now, matchId)
+    `).run(scoreA, wicketsA, ballsA, innings, battingTeam, target, fairWinProbA, eventText, recentBallsJson, now, matchId)
   } else {
     ballsB += 1
     scoreB += runs
@@ -185,9 +194,9 @@ export function advanceCricketBall(db, matchId, forcedOutcome = null) {
     db.prepare(`
       UPDATE cricket_matches
       SET score_b = ?, wickets_b = ?, balls_b = ?, status = ?, fair_win_prob_a = ?,
-          last_ball_event = ?, updated_at = ?
+          last_ball_event = ?, recent_balls_json = ?, updated_at = ?
       WHERE id = ?
-    `).run(scoreB, wicketsB, ballsB, status, fairWinProbA, eventText, now, matchId)
+    `).run(scoreB, wicketsB, ballsB, status, fairWinProbA, eventText, recentBallsJson, now, matchId)
   }
 
   const updatedMatch = db.prepare('SELECT * FROM cricket_matches WHERE id = ?').get(matchId)
@@ -242,10 +251,36 @@ export function spawnFreshLiveCricketMatch(db) {
 }
 
 export function listCricketMatches(db) {
-  return db
+  const rows = db
     .prepare(
       `SELECT * FROM cricket_matches
        ORDER BY CASE status WHEN 'LIVE' THEN 0 WHEN 'UPCOMING' THEN 1 ELSE 2 END, updated_at DESC`
     )
     .all()
+  return rows.map((m) => {
+    let recentBalls = ['1', '4', '•', '6', '2', '1']
+    try {
+      if (m.recent_balls_json) recentBalls = JSON.parse(m.recent_balls_json)
+    } catch {
+      // ignore
+    }
+    const balls = m.innings === 1 ? m.balls_a : m.balls_b
+    const runs = m.innings === 1 ? m.score_a : m.score_b
+    const crr = balls > 0 ? Number(((runs / balls) * 6).toFixed(2)) : 0
+    const ballsLeft = Math.max(1, 120 - m.balls_b)
+    const rrr =
+      m.innings === 2 && m.target
+        ? Number((Math.max(0, m.target - m.score_b) / (ballsLeft / 6)).toFixed(2))
+        : null
+    const projectedScore =
+      m.innings === 1 && m.balls_a > 0 ? Math.round((m.score_a / m.balls_a) * 120) : m.target
+
+    return {
+      ...m,
+      recentBalls,
+      crr,
+      rrr,
+      projectedScore,
+    }
+  })
 }

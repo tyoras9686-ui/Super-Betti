@@ -49,6 +49,7 @@ fun MarketsScreen(
             MatchCard(
                 match = match,
                 probA = linked?.prob ?: match.fairWinProbA,
+                linked = linked,
                 onSimBall = onSimBall,
                 onClickTeam = { outcome ->
                     if (linked != null && !linked.isResolved) {
@@ -136,6 +137,7 @@ fun MarketsScreen(
 private fun MatchCard(
     match: CricketMatch,
     probA: Double,
+    linked: MarketItem?,
     onSimBall: (String, String?) -> Unit,
     onClickTeam: (String) -> Unit,
 ) {
@@ -148,24 +150,49 @@ private fun MatchCard(
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("${match.league} • ${match.venue}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${match.league} • ${match.venue}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                if (match.crr > 0.0) {
+                    Text("CRR ${match.crr}${match.rrr?.let { " • RRR $it" } ?: ""}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
                 if (match.status == "LIVE") {
-                    Text("● LIVE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEF4444))
+                    Text(" ● LIVE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEF4444))
                 }
             }
 
             TeamOddsRow(
                 name = "${match.teamAShort} ${match.scoreA}/${match.wicketsA}",
                 pct = pctA,
+                backOdds = linked?.backYes ?: (1.0 / probA.coerceIn(0.05, 0.95)),
                 barColor = Color(0xFF1A7A9A),
                 onClick = { onClickTeam("YES") }
             )
             TeamOddsRow(
                 name = "${match.teamBShort} ${match.scoreB}/${match.wicketsB}",
                 pct = pctB,
+                backOdds = linked?.backNo ?: (1.0 / (1.0 - probA).coerceIn(0.05, 0.95)),
                 barColor = Color(0xFF8B3A52),
                 onClick = { onClickTeam("NO") }
             )
+
+            if (match.recentBalls.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    match.recentBalls.forEach { b ->
+                        val bg = when (b) {
+                            "6" -> Color(0xFFF59E0B)
+                            "4" -> ManifoldTealYes
+                            "W" -> ManifoldCoralNo
+                            else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
+                        }
+                        Text(
+                            text = b,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (b == "4" || b == "W" || b == "6") Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.background(bg, RoundedCornerShape(99.dp)).padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
 
             Text(match.lastBallEvent, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (match.status == "LIVE") {
@@ -186,7 +213,7 @@ private fun MatchCard(
 }
 
 @Composable
-private fun TeamOddsRow(name: String, pct: Int, barColor: Color, onClick: () -> Unit) {
+private fun TeamOddsRow(name: String, pct: Int, backOdds: Double, barColor: Color, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -196,7 +223,16 @@ private fun TeamOddsRow(name: String, pct: Int, barColor: Color, onClick: () -> 
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            Text("$pct%", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("$pct%", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = "${"%.2f".format(backOdds)}x",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = Color(0xFF0284C7),
+                    modifier = Modifier.background(Color(0xFF0EA5E9).copy(alpha = 0.16f), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+            }
         }
     }
 }
@@ -247,13 +283,13 @@ private fun FeedMarketCard(market: MarketItem, onBetClick: (String) -> Unit) {
                         onClick = { onBetClick("YES") },
                         border = BorderStroke(1.dp, ManifoldTealYes),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = ManifoldTealYes)
-                    ) { Text("Bet Yes", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                    ) { Text("Bet Yes (${"%.2f".format(market.backYes)}x)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
 
                     OutlinedButton(
                         onClick = { onBetClick("NO") },
                         border = BorderStroke(1.dp, ManifoldCoralNo),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = ManifoldCoralNo)
-                    ) { Text("Bet No", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                    ) { Text("Bet No (${"%.2f".format(market.backNo)}x)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
                 }
             }
         }
