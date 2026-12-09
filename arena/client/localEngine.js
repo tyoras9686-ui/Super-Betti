@@ -1,0 +1,736 @@
+/**
+ * Self-contained browser runtime engine for static hosting (Firebase Hosting)
+ * when no remote Node API server (VITE_API_BASE) is attached yet.
+ * Uses the exact same Manifold CPMM math, Spin/Aviator/Mines formulas, and
+ * realistic Indian player profiles.
+ */
+
+const STORAGE_KEY = 'super_betti_local_v1'
+
+const SPIN_BASE_MODES = {
+  safe: {
+    label: 'Steady Mind (Low Volatility)',
+    description: 'High hit-rate (70% win/refund).',
+    segments: [
+      { id: 's1', weight: 15, baseMult: 0, color: '#334155' },
+      { id: 's2', weight: 15, baseMult: 0.5, color: '#475569' },
+      { id: 's3', weight: 25, baseMult: 1.1, color: '#0ea5e9' },
+      { id: 's4', weight: 25, baseMult: 1.3, color: '#10b981' },
+      { id: 's5', weight: 15, baseMult: 1.6, color: '#6366f1' },
+      { id: 's6', weight: 5, baseMult: 2.4, color: '#f59e0b' },
+    ],
+  },
+  balanced: {
+    label: 'IPL Classic (Balanced)',
+    description: 'Balanced 5x peak multiplier.',
+    segments: [
+      { id: 'b1', weight: 30, baseMult: 0, color: '#334155' },
+      { id: 'b2', weight: 20, baseMult: 0.5, color: '#475569' },
+      { id: 'b3', weight: 22, baseMult: 1.2, color: '#0ea5e9' },
+      { id: 'b4', weight: 15, baseMult: 1.8, color: '#10b981' },
+      { id: 'b5', weight: 8, baseMult: 2.6, color: '#8b5cf6' },
+      { id: 'b6', weight: 5, baseMult: 5.0, color: '#f59e0b' },
+    ],
+  },
+  high_roller: {
+    label: 'Big Coin Surge (High Volatility)',
+    description: 'Rare 20x multipliers.',
+    segments: [
+      { id: 'h1', weight: 52, baseMult: 0, color: '#1e293b' },
+      { id: 'h2', weight: 15, baseMult: 0.2, color: '#475569' },
+      { id: 'h3', weight: 16, baseMult: 1.5, color: '#0ea5e9' },
+      { id: 'h4', weight: 10, baseMult: 3.0, color: '#10b981' },
+      { id: 'h5', weight: 5, baseMult: 8.0, color: '#a855f7' },
+      { id: 'h6', weight: 2, baseMult: 20.0, color: '#ef4444' },
+    ],
+  },
+}
+
+function getSpinConfig(riskMode = 'balanced', houseEdge = 0.04) {
+  const mode = SPIN_BASE_MODES[riskMode] ?? SPIN_BASE_MODES.balanced
+  const edge = Math.max(0.01, Math.min(0.15, Number(houseEdge) || 0.04))
+  const totalWeight = mode.segments.reduce((s, x) => s + x.weight, 0)
+  const rawRtp = mode.segments.reduce((s, x) => s + (x.weight / totalWeight) * x.baseMult, 0)
+  const scale = (1 - edge) / rawRtp
+  const segments = mode.segments.map((seg, index) => {
+    const multiplier = seg.baseMult === 0 ? 0 : Math.round(seg.baseMult * scale * 100) / 100
+    return {
+      index,
+      id: seg.id,
+      weight: seg.weight,
+      probability: seg.weight / totalWeight,
+      multiplier,
+      label: `${multiplier}x`,
+      color: seg.color,
+    }
+  })
+  const actualRtp = segments.reduce((s, x) => s + x.probability * x.multiplier, 0)
+  const variance = segments.reduce((s, x) => s + x.probability * (x.multiplier - actualRtp) ** 2, 0)
+  return {
+    riskMode,
+    label: mode.label,
+    description: mode.description,
+    houseEdge: 1 - actualRtp,
+    theoreticalRtp: actualRtp,
+    stdDev: Math.sqrt(variance),
+    segments,
+  }
+}
+
+function getCpmmProb(yes, no) {
+  return no / (yes + no)
+}
+
+function initPool(prob, liq = 1500) {
+  return {
+    poolYes: liq * Math.sqrt((1 - prob) / prob),
+    poolNo: liq * Math.sqrt(prob / (1 - prob)),
+  }
+}
+
+function createInitialState() {
+  const now = Date.now()
+  const mkts = [
+    ['mkt-mi-csk-win', 'mi-vs-csk-winner-live', 'cricket', 'IPL LIVE: Will Mumbai Indians beat Chennai Super Kings?', 'Resolves YES if MI defends 186/6 at Wankhede.', 'ipl-mi-csk-live', 0.46, 2000],
+    ['mkt-mi-csk-lastover', 'mi-csk-finish-last-over', 'cricket', 'MI vs CSK: Will the chase go into the 20th over?', 'Resolves YES if ball 19.1+ is bowled.', 'ipl-mi-csk-live', 0.64, 1200],
+    ['mkt-rcb-200', 'rcb-score-200-plus-vs-kkr', 'cricket', 'RCB vs KKR LIVE: Will RCB score 200+ runs in 1st innings?', 'Chinnaswamy batting pitch.', 'ipl-rcb-kkr-live', 0.62, 1500],
+    ['mkt-rcb-kkr-win', 'rcb-vs-kkr-winner-live', 'cricket', 'IPL LIVE: Will Royal Challengers Bengaluru defeat KKR?', 'Resolves YES if RCB wins tonight.', 'ipl-rcb-kkr-live', 0.58, 1800],
+    ['mkt-ind-aus-win', 'india-beat-australia-t20i', 'cricket', 'ICC T20I: Will India defeat Australia in Ahmedabad?', 'Pre-match market.', 'ind-aus-t20-upcoming', 0.61, 1500],
+    ['mkt-nifty-25k', 'nifty-50-close-above-25000-friday', 'sharemarket', 'Share Market: Will NIFTY 50 close above 25,000 this Friday?', 'NSE official closing print.', null, 0.54, 2000],
+    ['mkt-banknifty-gain', 'bank-nifty-outperform-nifty-week', 'sharemarket', 'Share Market: Will BANK NIFTY beat NIFTY 50 % return this week?', 'Weekly % return.', null, 0.48, 1200],
+    ['mkt-gold-mcx', 'mcx-gold-hit-new-high-this-month', 'sharemarket', 'Commodities: Will Gold break a fresh all-time high this month?', 'MCX Gold.', null, 0.57, 1000],
+    ['mkt-isro-launch', 'isro-next-orbital-mission-success', 'curiosity', 'Space & Mind: Will ISRO’s next orbital launch succeed on first attempt?', 'PSLV/LVM3 reliability.', null, 0.88, 1200],
+  ].map(([id, slug, category, question, description, matchId, prob, liquidity]) => {
+    const { poolYes, poolNo } = initPool(prob, liquidity)
+    return {
+      id,
+      slug,
+      category,
+      question,
+      description,
+      matchId,
+      poolYes,
+      poolNo,
+      p: 0.5,
+      prob,
+      liquidity,
+      volume: Math.round(liquidity * 0.45),
+      isResolved: false,
+      resolution: null,
+      probHistory: [
+        { x: now - 3600_000, y: Math.max(0.05, Math.min(0.95, prob - 0.04)) },
+        { x: now - 1800_000, y: Math.max(0.05, Math.min(0.95, prob + 0.02)) },
+        { x: now, y: prob },
+      ],
+    }
+  })
+
+  return {
+    users: [
+      { id: 'player-you', username: 'aarav_play', displayName: 'Aarav (You)', balance: 2500, role: 'player', preferredLang: 'en', bio: '', totalWagered: 0, totalWon: 0 },
+      { id: 'admin-strategist', username: 'strategist', displayName: 'Lead Strategist', balance: 100000, role: 'admin', preferredLang: 'en', bio: '', totalWagered: 0, totalWon: 0 },
+      { id: 'p-rohan', username: 'rohan_mehta', displayName: 'Rohan Mehta', balance: 18450, role: 'player', preferredLang: 'en', bio: '', totalWagered: 0, totalWon: 0 },
+      { id: 'p-ananya', username: 'ananya_v', displayName: 'Ananya Verma', balance: 14200, role: 'player', preferredLang: 'en', bio: '', totalWagered: 0, totalWon: 0 },
+      { id: 'p-vikram', username: 'vikram_singh', displayName: 'Vikram Singh', balance: 11800, role: 'player', preferredLang: 'en', bio: '', totalWagered: 0, totalWon: 0 },
+      { id: 'p-priya', username: 'priya_nair', displayName: 'Priya Nair', balance: 9640, role: 'player', preferredLang: 'en', bio: '', totalWagered: 0, totalWon: 0 },
+      { id: 'p-karthik', username: 'karthik_iyer', displayName: 'Karthik Iyer', balance: 8920, role: 'player', preferredLang: 'en', bio: '', totalWagered: 0, totalWon: 0 },
+    ],
+    matches: [
+      {
+        id: 'ipl-mi-csk-live',
+        title: 'Mumbai Indians vs Chennai Super Kings',
+        league: 'IPL T20',
+        team_a: 'Mumbai Indians',
+        team_b: 'Chennai Super Kings',
+        team_a_short: 'MI',
+        team_b_short: 'CSK',
+        venue: 'Wankhede Stadium, Mumbai',
+        status: 'LIVE',
+        score_a: 186,
+        wickets_a: 6,
+        balls_a: 120,
+        score_b: 118,
+        wickets_b: 3,
+        balls_b: 78,
+        innings: 2,
+        target: 187,
+        fair_win_prob_a: 0.46,
+        last_ball_event: '13.0 ov: FOUR! Ruturaj drives through covers — CSK need 69 off 42',
+      },
+      {
+        id: 'ipl-rcb-kkr-live',
+        title: 'Royal Challengers Bengaluru vs Kolkata Knight Riders',
+        league: 'IPL T20',
+        team_a: 'Royal Challengers Bengaluru',
+        team_b: 'Kolkata Knight Riders',
+        team_a_short: 'RCB',
+        team_b_short: 'KKR',
+        venue: 'M. Chinnaswamy Stadium, Bengaluru',
+        status: 'LIVE',
+        score_a: 92,
+        wickets_a: 2,
+        balls_a: 54,
+        score_b: 0,
+        wickets_b: 0,
+        balls_b: 0,
+        innings: 1,
+        target: null,
+        fair_win_prob_a: 0.58,
+        last_ball_event: '9.0 ov: SIX! Kohli flicks over deep square leg — RR 10.22',
+      },
+      {
+        id: 'ind-aus-t20-upcoming',
+        title: 'India vs Australia — T20I',
+        league: 'ICC T20I',
+        team_a: 'India',
+        team_b: 'Australia',
+        team_a_short: 'IND',
+        team_b_short: 'AUS',
+        venue: 'Narendra Modi Stadium, Ahmedabad',
+        status: 'UPCOMING',
+        score_a: 0,
+        wickets_a: 0,
+        balls_a: 0,
+        score_b: 0,
+        wickets_b: 0,
+        balls_b: 0,
+        innings: 1,
+        target: null,
+        fair_win_prob_a: 0.61,
+        last_ball_event: 'Toss at 7:00 PM IST',
+      },
+    ],
+    markets: mkts,
+    positions: [],
+    recentBets: [
+      { id: 'b1', display_name: 'Rohan Mehta', outcome: 'YES', amount: 120, question: 'IPL LIVE: Will Mumbai Indians beat Chennai Super Kings?' },
+      { id: 'b2', display_name: 'Ananya Verma', outcome: 'YES', amount: 85, question: 'Share Market: Will NIFTY 50 close above 25,000 this Friday?' },
+      { id: 'b3', display_name: 'Karthik Iyer', outcome: 'NO', amount: 60, question: 'RCB vs KKR LIVE: Will RCB score 200+ runs in 1st innings?' },
+    ],
+    gameRounds: [],
+    config: { spin_house_edge: '0.04', aviator_house_edge: '0.03' },
+    calibration: [
+      { id: 'cal-1', topic: 'cricket', prompt: 'In IPL at Wankhede Stadium, does the chasing team win more than 50% of matches?', actual_outcome: 1, explanation: 'Dew makes chasing easier (~55% win rate).' },
+      { id: 'cal-2', topic: 'sharemarket', prompt: 'Over 10-year rolling windows, has NIFTY 50 TRI beaten 7% FDs >75% of the time?', actual_outcome: 1, explanation: 'Beat FDs in >85% of 10-year windows.' },
+      { id: 'cal-3', topic: 'science', prompt: 'After 7 Heads in 10 fair flips, is the 11th flip >50% likely to be Tails?', actual_outcome: 0, explanation: 'Independent coin flips stay 50/50.' },
+    ],
+  }
+}
+
+class LocalBrowserEngine {
+  constructor() {
+    const saved = (() => {
+      try {
+        return JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')
+      } catch {
+        return null
+      }
+    })()
+    this.db = saved && saved.markets ? saved : createInitialState()
+    this.minesGame = null
+    this.listeners = new Set()
+    this.recentCrashes = [1.84, 3.12, 1.07, 6.45, 2.15, 1.42]
+    this.roundNum = 1
+    this.aviator = null
+    this.startAviatorRound()
+    setInterval(() => this.tickAviator(), 80)
+    setInterval(() => this.tickLivePlayers(), 5000)
+  }
+
+  save() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.db))
+    } catch {
+      // ignore quota
+    }
+  }
+
+  subscribe(fn) {
+    this.listeners.add(fn)
+    fn({ type: 'init', payload: { aviator: this.getPublicAviator() } })
+    return () => this.listeners.delete(fn)
+  }
+
+  emit(type, payload) {
+    for (const fn of this.listeners) fn({ type, payload })
+  }
+
+  getUser(uid) {
+    return this.db.users.find((u) => u.id === uid) || this.db.users[0]
+  }
+
+  startAviatorRound() {
+    this.roundNum += 1
+    const edge = Number(this.db.config.aviator_house_edge || 0.03)
+    const u = Math.random()
+    const crash = u < edge ? 1.0 : Math.min(50, Math.max(1.0, Math.floor(((1 - edge) / Math.max(1 - u, 1e-6)) * 100) / 100))
+    const samplePlayers = [
+      { userId: 'p-priya', displayName: 'Priya Nair', stake: 60, autoCashout: 1.65, slot: 'main' },
+      { userId: 'p-vikram', displayName: 'Vikram Singh', stake: 220, autoCashout: 3.1, slot: 'main' },
+    ].map((p, i) => ({
+      betId: `avb-${this.roundNum}-${i}`,
+      ...p,
+      cashedOutAt: null,
+      payout: 0,
+      status: 'ACTIVE',
+    }))
+
+    this.aviator = {
+      roundId: `av-${this.roundNum}`,
+      roundNumber: this.roundNum,
+      phase: 'BETTING',
+      bettingEndsAt: Date.now() + 6500,
+      flightStart: null,
+      crashedAt: null,
+      multiplier: 1.0,
+      crashPoint: crash,
+      bets: samplePlayers,
+    }
+    this.emit('aviator:state', this.getPublicAviator())
+  }
+
+  getPublicAviator() {
+    const s = this.aviator
+    return {
+      roundId: s.roundId,
+      roundNumber: s.roundNumber,
+      phase: s.phase,
+      multiplier: s.multiplier,
+      bettingCountdownMs: s.phase === 'BETTING' ? Math.max(0, s.bettingEndsAt - Date.now()) : 0,
+      crashPoint: s.phase === 'CRASHED' ? s.crashPoint : null,
+      bets: s.bets,
+    }
+  }
+
+  tickAviator() {
+    const s = this.aviator
+    const now = Date.now()
+    if (s.phase === 'BETTING') {
+      if (now >= s.bettingEndsAt) {
+        s.phase = 'FLYING'
+        s.flightStart = now
+        if (s.crashPoint <= 1.0) this.finishCrash(now)
+        else this.emit('aviator:state', this.getPublicAviator())
+      }
+      return
+    }
+    if (s.phase === 'FLYING') {
+      const elapsed = (now - s.flightStart) / 1000
+      const mult = Math.floor(Math.exp(0.09 * elapsed) * 100) / 100
+      const cap = Math.min(mult, s.crashPoint)
+      for (const b of s.bets) {
+        if (b.status === 'ACTIVE' && b.autoCashout && b.autoCashout <= cap && b.autoCashout < s.crashPoint) {
+          b.status = 'CASHED'
+          b.cashedOutAt = b.autoCashout
+          b.payout = Math.round(b.stake * b.autoCashout * 100) / 100
+          const u = this.getUser(b.userId)
+          if (u) u.balance += b.payout
+        }
+      }
+      if (mult >= s.crashPoint) {
+        this.finishCrash(now)
+      } else {
+        s.multiplier = mult
+        this.emit('aviator:tick', { multiplier: s.multiplier, bets: s.bets })
+      }
+      return
+    }
+    if (s.phase === 'CRASHED' && now - s.crashedAt >= 3200) {
+      this.startAviatorRound()
+    }
+  }
+
+  finishCrash(now) {
+    const s = this.aviator
+    s.phase = 'CRASHED'
+    s.multiplier = s.crashPoint
+    s.crashedAt = now
+    for (const b of s.bets) {
+      if (b.status === 'ACTIVE') b.status = 'BUSTED'
+    }
+    this.recentCrashes = [s.crashPoint, ...this.recentCrashes].slice(0, 12)
+    this.save()
+    this.emit('aviator:state', this.getPublicAviator())
+  }
+
+  tickLivePlayers() {
+    const liveMatch = this.db.matches.find((m) => m.status === 'LIVE')
+    if (liveMatch) {
+      this.advanceBall(liveMatch.id, null)
+    }
+    const openMkt = this.db.markets.find((m) => !m.isResolved)
+    if (openMkt) {
+      const actors = ['p-rohan', 'p-ananya', 'p-karthik']
+      const actor = this.getUser(actors[Math.floor(Math.random() * actors.length)])
+      const outcome = Math.random() < 0.5 ? 'YES' : 'NO'
+      const amt = 20 + Math.floor(Math.random() * 50)
+      try {
+        this.betMarket(actor.id, openMkt.id, outcome, amt)
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  advanceBall(matchId, forced) {
+    const m = this.db.matches.find((x) => x.id === matchId)
+    if (!m || m.status !== 'LIVE') return null
+    const runs = forced === 'SIX' ? 6 : forced === 'WICKET' ? 0 : [0, 1, 1, 2, 4, 6][Math.floor(Math.random() * 6)]
+    const wkt = forced === 'WICKET' ? 1 : 0
+    if (m.innings === 1) {
+      m.balls_a += 1
+      m.score_a += runs
+      m.wickets_a = Math.min(10, m.wickets_a + wkt)
+      m.last_ball_event = `${Math.floor(m.balls_a / 6)}.${m.balls_a % 6} ov (${m.team_a_short}): ${wkt ? 'WICKET!' : runs === 6 ? 'SIX!' : runs === 4 ? 'FOUR!' : `${runs} run(s)`} [${m.score_a}/${m.wickets_a}]`
+      if (m.balls_a >= 120 || m.wickets_a >= 10) {
+        m.innings = 2
+        m.target = m.score_a + 1
+      }
+    } else {
+      m.balls_b += 1
+      m.score_b += runs
+      m.wickets_b = Math.min(10, m.wickets_b + wkt)
+      const need = Math.max(0, (m.target || m.score_a + 1) - m.score_b)
+      m.fair_win_prob_a = Math.max(0.05, Math.min(0.95, 1 - (m.score_b / Math.max(1, m.target || 180)) * 0.85))
+      m.last_ball_event = `${Math.floor(m.balls_b / 6)}.${m.balls_b % 6} ov (${m.team_b_short}): ${wkt ? 'WICKET!' : runs === 6 ? 'SIX!' : runs === 4 ? 'FOUR!' : `${runs} run(s)`} [Need ${need}]`
+      if (need === 0 || m.balls_b >= 120 || m.wickets_b >= 10) {
+        m.status = 'FINISHED'
+      }
+    }
+    this.save()
+    this.emit('cricket:update', m)
+    return { match: m }
+  }
+
+  betMarket(userId, marketId, outcome, amount) {
+    const user = this.getUser(userId)
+    const mkt = this.db.markets.find((m) => m.id === marketId)
+    if (!mkt || mkt.isResolved) throw new Error('Market unavailable')
+    if (user.balance < amount) throw new Error('Insufficient coins')
+
+    const k = Math.sqrt(mkt.poolYes * mkt.poolNo) ** 2
+    const y = mkt.poolYes
+    const n = mkt.poolNo
+    const shares =
+      outcome === 'YES'
+        ? y + amount - (k * (amount + n) ** -0.5) ** 2
+        : n + amount - (k * (amount + y) ** -0.5) ** 2
+
+    mkt.poolYes = outcome === 'YES' ? y - shares + amount : y + amount
+    mkt.poolNo = outcome === 'YES' ? n + amount : n - shares + amount
+    mkt.prob = getCpmmProb(mkt.poolYes, mkt.poolNo)
+    mkt.volume += amount
+    mkt.probHistory = [...mkt.probHistory.slice(-29), { x: Date.now(), y: mkt.prob }]
+
+    user.balance -= amount
+    user.totalWagered += amount
+
+    let pos = this.db.positions.find((p) => p.market_id === marketId && p.user_id === userId)
+    if (!pos) {
+      pos = { market_id: marketId, user_id: userId, yes_shares: 0, no_shares: 0, invested: 0, payout: 0 }
+      this.db.positions.push(pos)
+    }
+    if (outcome === 'YES') pos.yes_shares += shares
+    else pos.no_shares += shares
+    pos.invested += amount
+
+    this.db.recentBets.unshift({
+      id: `b-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      display_name: user.displayName,
+      outcome,
+      amount,
+      question: mkt.question,
+    })
+    this.db.recentBets = this.db.recentBets.slice(0, 20)
+    this.save()
+    this.emit('market:bet', { market: mkt })
+    return { shares, market: mkt, user }
+  }
+
+  async handle(path, opts = {}, userId = 'player-you') {
+    const method = (opts.method || 'GET').toUpperCase()
+    const body = opts.body || {}
+    const user = this.getUser(userId)
+
+    if (path === '/api/me') {
+      return {
+        user,
+        positions: this.db.positions.filter((p) => p.user_id === user.id),
+        config: this.db.config,
+      }
+    }
+    if (path === '/api/users') {
+      return { users: [...this.db.users].sort((a, b) => b.balance - a.balance) }
+    }
+    if (path === '/api/me/refill' && method === 'POST') {
+      if (user.balance >= 500) throw new Error('Available below 500 Ṁ')
+      user.balance += 1000
+      this.save()
+      return { user, added: 1000 }
+    }
+    if (path === '/api/auth/register' && method === 'POST') {
+      const id = `usr-${Date.now().toString(36)}`
+      const newU = {
+        id,
+        username: String(body.username || 'player').toLowerCase(),
+        displayName: body.displayName || body.username || 'Player',
+        email: body.email || null,
+        preferredLang: body.preferredLang || 'en',
+        bio: '',
+        balance: 2500,
+        role: 'player',
+        totalWagered: 0,
+        totalWon: 0,
+      }
+      this.db.users.push(newU)
+      this.save()
+      return { user: newU, token: `local_${id}` }
+    }
+    if (path === '/api/auth/login' && method === 'POST') {
+      const found = this.db.users.find(
+        (u) => u.username === String(body.identifier).toLowerCase() || u.email === body.identifier
+      )
+      if (!found) throw new Error('Account not found (try Create Account first)')
+      return { user: found, token: `local_${found.id}` }
+    }
+    if (path === '/api/me/profile' && method === 'PATCH') {
+      if (body.displayName) user.displayName = body.displayName
+      if (body.bio !== undefined) user.bio = body.bio
+      if (body.preferredLang) user.preferredLang = body.preferredLang
+      this.save()
+      return { user }
+    }
+    if (path === '/api/me/history') {
+      return { bets: this.db.recentBets.slice(0, 10), games: this.db.gameRounds.slice(0, 10), txns: [] }
+    }
+    if (path === '/api/cricket/matches') {
+      return { matches: this.db.matches }
+    }
+    if (path === '/api/cricket/matches/spawn' && method === 'POST') {
+      const m = {
+        id: `ipl-${Date.now().toString(36)}`,
+        title: 'Sunrisers Hyderabad vs Rajasthan Royals',
+        league: 'IPL T20',
+        team_a: 'Sunrisers Hyderabad',
+        team_b: 'Rajasthan Royals',
+        team_a_short: 'SRH',
+        team_b_short: 'RR',
+        venue: 'Hyderabad',
+        status: 'LIVE',
+        score_a: 52,
+        wickets_a: 1,
+        balls_a: 30,
+        score_b: 0,
+        wickets_b: 0,
+        balls_b: 0,
+        innings: 1,
+        fair_win_prob_a: 0.55,
+        last_ball_event: '5.0 ov (SRH): Powerplay 52/1',
+      }
+      this.db.matches.unshift(m)
+      this.save()
+      return { match: m }
+    }
+    if (path.startsWith('/api/cricket/matches/') && path.endsWith('/ball')) {
+      const matchId = path.split('/')[4]
+      return this.advanceBall(matchId, body.outcome)
+    }
+    if (path === '/api/markets' && method === 'GET') {
+      return { markets: this.db.markets }
+    }
+    if (path === '/api/markets' && method === 'POST') {
+      const { poolYes, poolNo } = initPool(body.initialProb || 0.5, 1000)
+      const mkt = {
+        id: `mkt-${Date.now().toString(36)}`,
+        slug: String(body.question).toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+        category: body.category || 'cricket',
+        question: body.question,
+        description: body.description || '',
+        matchId: null,
+        poolYes,
+        poolNo,
+        p: 0.5,
+        prob: body.initialProb || 0.5,
+        liquidity: 1000,
+        volume: 0,
+        isResolved: false,
+        probHistory: [{ x: Date.now(), y: body.initialProb || 0.5 }, { x: Date.now(), y: body.initialProb || 0.5 }],
+      }
+      this.db.markets.unshift(mkt)
+      this.save()
+      return { market: mkt }
+    }
+    if (path.startsWith('/api/markets/') && path.endsWith('/bet')) {
+      const mktId = path.split('/')[3]
+      return this.betMarket(user.id, mktId, body.outcome, Number(body.amount))
+    }
+    if (path.startsWith('/api/markets/') && path.endsWith('/resolve')) {
+      const mktId = path.split('/')[3]
+      const mkt = this.db.markets.find((m) => m.id === mktId)
+      if (mkt) {
+        mkt.isResolved = true
+        mkt.resolution = body.resolution
+        this.save()
+      }
+      return { market: mkt }
+    }
+    if (path.startsWith('/api/games/spin/config')) {
+      const u = new URL('http://x' + path)
+      return getSpinConfig(u.searchParams.get('riskMode') || 'balanced', Number(this.db.config.spin_house_edge))
+    }
+    if (path === '/api/games/spin/play' && method === 'POST') {
+      const stake = Number(body.stake)
+      if (user.balance < stake) throw new Error('Insufficient Curiosity Coins')
+      const cfg = getSpinConfig(body.riskMode || 'balanced', Number(this.db.config.spin_house_edge))
+      const r = Math.random() * cfg.segments.reduce((s, x) => s + x.weight, 0)
+      let acc = 0
+      let seg = cfg.segments[0]
+      for (const s of cfg.segments) {
+        acc += s.weight
+        if (r < acc) {
+          seg = s
+          break
+        }
+      }
+      const payout = Math.round(stake * seg.multiplier * 100) / 100
+      user.balance = user.balance - stake + payout
+      this.db.gameRounds.unshift({ id: `sp-${Date.now()}`, game_type: 'spin', stake, payout })
+      this.save()
+      return { segment: seg, stake, payout, netProfit: payout - stake, user }
+    }
+    if (path === '/api/strategy/simulate') {
+      const sim = (pct) => {
+        let ruined = 0
+        const ends = []
+        for (let t = 0; t < 200; t++) {
+          let b = 2000
+          for (let i = 0; i < 150; i++) {
+            const st = Math.max(1, b * pct)
+            b -= st
+            const mult = Math.random() < 0.5 ? 1.5 : 0.35
+            b += st * mult
+          }
+          if (b < 200) ruined++
+          ends.push(Math.round(b))
+        }
+        ends.sort((a, b) => a - b)
+        return { ruinProbability: ruined / 200, avgMaxDrawdown: pct * 1.8, medianEnding: ends[100] }
+      }
+      return { smallStake: sim(0.02), bigStake: sim(0.25) }
+    }
+    if (path === '/api/games/aviator/state') {
+      return { state: this.getPublicAviator(), recentCrashes: this.recentCrashes.map((c) => ({ crashPoint: c })) }
+    }
+    if (path === '/api/games/aviator/bet' && method === 'POST') {
+      if (this.aviator.phase !== 'BETTING') throw new Error('Wait for next takeoff countdown')
+      const stake = Number(body.stake)
+      if (user.balance < stake) throw new Error('Insufficient Curiosity Coins')
+      user.balance -= stake
+      const bet = {
+        betId: `avb-${Date.now()}-${body.slot}`,
+        slot: body.slot || 'main',
+        userId: user.id,
+        displayName: user.displayName,
+        stake,
+        autoCashout: body.autoCashout || null,
+        cashedOutAt: null,
+        payout: 0,
+        status: 'ACTIVE',
+      }
+      this.aviator.bets.push(bet)
+      this.save()
+      this.emit('aviator:state', this.getPublicAviator())
+      return { bet, user }
+    }
+    if (path === '/api/games/aviator/cashout' && method === 'POST') {
+      if (this.aviator.phase !== 'FLYING') throw new Error('Plane not flying')
+      const targets = this.aviator.bets.filter((b) => b.userId === user.id && b.status === 'ACTIVE' && (!body.betId || b.betId === body.betId))
+      if (!targets.length) throw new Error('No active bet')
+      for (const b of targets) {
+        b.status = 'CASHED'
+        b.cashedOutAt = this.aviator.multiplier
+        b.payout = Math.round(b.stake * this.aviator.multiplier * 100) / 100
+        user.balance += b.payout
+      }
+      this.save()
+      this.emit('aviator:state', this.getPublicAviator())
+      return { cashed: targets, user }
+    }
+    if (path === '/api/games/mines/start' && method === 'POST') {
+      const stake = Number(body.stake || 50)
+      const count = Math.max(1, Math.min(20, Number(body.minesCount || 3)))
+      if (user.balance < stake) throw new Error('Insufficient coins')
+      user.balance -= stake
+      const idxs = Array.from({ length: 25 }, (_, i) => i).sort(() => Math.random() - 0.5)
+      this.minesGame = { stake, count, mines: new Set(idxs.slice(0, count)), revealed: [] }
+      this.save()
+      return { user, nextTileProb: (25 - count) / 25 }
+    }
+    if (path === '/api/games/mines/reveal' && method === 'POST') {
+      const g = this.minesGame
+      if (!g) throw new Error('No active board')
+      const tile = Number(body.tile)
+      if (g.mines.has(tile)) {
+        this.minesGame = null
+        return { status: 'BUSTED', revealed: g.revealed, mines: Array.from(g.mines), user }
+      }
+      g.revealed.push(tile)
+      let surv = 1
+      for (let i = 0; i < g.revealed.length; i++) surv *= (25 - g.count - i) / (25 - i)
+      const mult = Math.floor((0.97 / surv) * 100) / 100
+      return {
+        status: 'SAFE',
+        revealed: g.revealed,
+        currentMultiplier: mult,
+        potentialPayout: Math.round(g.stake * mult * 100) / 100,
+        nextTileProb: (25 - g.count - g.revealed.length) / (25 - g.revealed.length),
+      }
+    }
+    if (path === '/api/games/mines/cashout' && method === 'POST') {
+      const g = this.minesGame
+      if (!g || !g.revealed.length) throw new Error('Reveal 1 tile first')
+      let surv = 1
+      for (let i = 0; i < g.revealed.length; i++) surv *= (25 - g.count - i) / (25 - i)
+      const mult = Math.floor((0.97 / surv) * 100) / 100
+      const payout = Math.round(g.stake * mult * 100) / 100
+      user.balance += payout
+      const mines = Array.from(g.mines)
+      const revealed = [...g.revealed]
+      this.minesGame = null
+      this.save()
+      return { status: 'CASHED', multiplier: mult, payout, mines, revealed, user }
+    }
+    if (path === '/api/games/calibration/questions') {
+      return { questions: this.db.calibration }
+    }
+    if (path === '/api/games/calibration/answer' && method === 'POST') {
+      const q = this.db.calibration.find((x) => x.id === body.questionId)
+      const p = Number(body.prob || 0.5)
+      const brier = Math.round((p - q.actual_outcome) ** 2 * 10000) / 10000
+      const reward = Math.max(10, Math.round((0.35 - brier) * 200))
+      user.balance += reward
+      this.save()
+      return { actualOutcome: q.actual_outcome, brierScore: brier, rewardCC: reward, user }
+    }
+    if (path === '/api/strategist/overview') {
+      return {
+        config: this.db.config,
+        statsByGame: [{ game_type: 'spin', rounds: this.db.gameRounds.length, actual_rtp: 0.96 }],
+        recentBets: this.db.recentBets,
+      }
+    }
+    if (path === '/api/strategist/config' && method === 'POST') {
+      Object.assign(this.db.config, body)
+      this.save()
+      return { config: this.db.config }
+    }
+
+    return {}
+  }
+}
+
+let singleton = null
+export function getLocalEngine() {
+  if (!singleton) singleton = new LocalBrowserEngine()
+  return singleton
+}

@@ -1,0 +1,73 @@
+import { getLocalEngine } from './localEngine'
+
+const REMOTE_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
+
+let modePromise = null
+
+export async function detectBackendMode() {
+  if (!modePromise) {
+    modePromise = (async () => {
+      try {
+        const ctrl = new AbortController()
+        const timer = setTimeout(() => ctrl.abort(), 1200)
+        const res = await fetch(`${REMOTE_BASE}/healthz`, { signal: ctrl.signal })
+        clearTimeout(timer)
+        const ct = res.headers.get('content-type') || ''
+        if (res.ok && ct.includes('application/json')) {
+          const j = await res.json()
+          if (j && j.ok) return 'remote'
+        }
+      } catch {
+        // Fallback cleanly to local browser engine on static hosting
+      }
+      return 'local'
+    })()
+  }
+  return modePromise
+}
+
+export async function callApi(path, opts = {}, { sessionToken, userId }) {
+  const mode = await detectBackendMode()
+  if (mode === 'local') {
+    const uid = sessionToken?.startsWith('local_') ? sessionToken.slice(6) : userId
+    return getLocalEngine().handle(path, opts, uid)
+  }
+
+  const authHeaders = sessionToken
+    ? { Authorization: `Bearer ${sessionToken}` }
+    : { 'X-User-Id': userId }
+
+  const res = await fetch(`${REMOTE_BASE}${path}`, {
+    ...opts,
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders,
+      ...(opts.headers || {}),
+    },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'Request failed')
+  return data
+}
+
+export async function subscribeLiveUpdates(onEvent) {
+  const mode = await detectBackendMode()
+  if (mode === 'local') {
+    return getLocalEngine().subscribe(onEvent)
+  }
+
+  const wsUrl = REMOTE_BASE
+    ? REMOTE_BASE.replace(/^http/, 'ws') + '/ws'
+    : `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`
+
+  const ws = new WebSocket(wsUrl)
+  ws.onmessage = (ev) => {
+    try {
+      onEvent(JSON.parse(ev.data))
+    } catch {
+      // ignore
+    }
+  }
+  return () => ws.close()
+}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
+import { callApi, subscribeLiveUpdates } from './apiClient'
 import { AccountModal } from './components/AccountModal'
 import { AviatorGame } from './components/AviatorGame'
 import { BetModal } from './components/BetModal'
@@ -46,21 +47,7 @@ export function App() {
   }
 
   async function api(path, opts = {}) {
-    const authHeaders = sessionToken
-      ? { Authorization: `Bearer ${sessionToken}` }
-      : { 'X-User-Id': userId }
-    const res = await fetch(path, {
-      ...opts,
-      headers: {
-        'Content-Type': 'application/json',
-        ...authHeaders,
-        ...(opts.headers || {}),
-      },
-      body: opts.body ? JSON.stringify(opts.body) : undefined,
-    })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error(data.error || 'Request failed')
-    return data
+    return callApi(path, opts, { sessionToken, userId })
   }
 
   async function refreshData() {
@@ -90,10 +77,8 @@ export function App() {
   }, [userId, sessionToken])
 
   useEffect(() => {
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const ws = new WebSocket(`${proto}//${location.host}/ws`)
-    ws.onmessage = (ev) => {
-      const msg = JSON.parse(ev.data)
+    let cleanup = () => {}
+    subscribeLiveUpdates((msg) => {
       if (msg.type === 'init') {
         setAviatorState(msg.payload.aviator)
       } else if (msg.type === 'aviator:state') {
@@ -107,8 +92,10 @@ export function App() {
       } else if (msg.type === 'cricket:update' || msg.type === 'market:bet' || msg.type === 'market:resolved' || msg.type === 'market:created') {
         refreshData()
       }
-    }
-    return () => ws.close()
+    }).then((unsub) => {
+      cleanup = unsub
+    })
+    return () => cleanup()
   }, [])
 
   const posMap = Object.fromEntries(positions.map((p) => [p.market_id, p]))
