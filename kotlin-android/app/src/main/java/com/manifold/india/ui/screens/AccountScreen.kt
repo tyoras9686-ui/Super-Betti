@@ -1,5 +1,6 @@
 package com.manifold.india.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -166,7 +167,10 @@ fun AccountScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text("Language", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     SUPPORTED_LANGUAGES.forEach { opt ->
                         FilterChip(
                             selected = lang == opt.code,

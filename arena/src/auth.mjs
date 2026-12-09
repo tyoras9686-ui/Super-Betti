@@ -1,6 +1,12 @@
 import crypto from 'node:crypto'
 import { hashPassword, withTransaction } from './db.mjs'
 
+const ALLOWED_LANGS = new Set(['en', 'hi', 'ta', 'te', 'kn'])
+
+function normalizeLang(lang, fallback = 'en') {
+  return lang && ALLOWED_LANGS.has(lang) ? lang : fallback
+}
+
 export function verifyPassword(password, stored) {
   if (!stored || !stored.includes(':')) return false
   const [salt, expectedHex] = stored.split(':')
@@ -37,7 +43,7 @@ export function registerUser(
   const cleanName = String(displayName || cleanUser).trim().slice(0, 40)
   const cleanEmail = email ? String(email).trim().toLowerCase() : null
   const cleanPhone = phone ? String(phone).trim() : null
-  const lang = ['en', 'hi', 'ta', 'te'].includes(preferredLang) ? preferredLang : 'en'
+  const lang = normalizeLang(preferredLang)
 
   return withTransaction(db, () => {
     const existing = db
@@ -160,7 +166,7 @@ export function loginByIdOnly(db, { playerId, displayName, preferredLang = 'en' 
   if (cleanId.length < 3 || cleanId.length > 24) {
     throw new Error('Player ID must be 3–24 letters, numbers, - or _')
   }
-  const lang = ['en', 'hi', 'ta', 'te'].includes(preferredLang) ? preferredLang : 'en'
+  const lang = normalizeLang(preferredLang)
 
   return withTransaction(db, () => {
     let user = db
@@ -207,10 +213,7 @@ export function updateProfile(db, userId, { displayName, bio, preferredLang, ava
   const nextName = displayName !== undefined ? String(displayName).trim().slice(0, 40) : user.display_name
   if (!nextName) throw new Error('Display name cannot be empty')
   const nextBio = bio !== undefined ? String(bio).trim().slice(0, 160) : (user.bio || '')
-  const nextLang =
-    preferredLang && ['en', 'hi', 'ta', 'te'].includes(preferredLang)
-      ? preferredLang
-      : user.preferred_lang || 'en'
+  const nextLang = normalizeLang(preferredLang, user.preferred_lang || 'en')
   const nextAvatar =
     avatarUrl !== undefined ? String(avatarUrl).trim().slice(0, 300) : (user.avatar_url || '')
 

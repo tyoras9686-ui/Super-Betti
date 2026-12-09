@@ -7,6 +7,7 @@ val SUPPORTED_LANGUAGES = listOf(
     LangOption("hi", "हिन्दी"),
     LangOption("ta", "தமிழ்"),
     LangOption("te", "తెలుగు"),
+    LangOption("kn", "ಕನ್ನಡ"),
 )
 
 private val strings = mapOf(
@@ -57,6 +58,18 @@ private val strings = mapOf(
         "signUp" to "ఖాతా సృష్టించు",
         "signOut" to "సైన్ అవుట్",
         "saveProfile" to "సేవ్ చేయి",
+    ),
+    "kn" to mapOf(
+        "home" to "ಹೋಮ್",
+        "cricket" to "ಕ್ರಿಕೆಟ್",
+        "spin" to "ಸ್ಪಿನ್",
+        "aviator" to "ಏವಿಯೇಟರ್",
+        "mines" to "ಮೈನ್ಸ್",
+        "account" to "ಖಾತೆ",
+        "signIn" to "ಸೈನ್ ಇನ್",
+        "signUp" to "ಖಾತೆ ರಚಿಸಿ",
+        "signOut" to "ಸೈನ್ ಔಟ್",
+        "saveProfile" to "ಉಳಿಸಿ",
     ),
 )
 

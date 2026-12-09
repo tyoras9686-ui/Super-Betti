@@ -268,10 +268,10 @@ test('End-to-end HTTP API: Cricket, No-Politics guard, Spin, Aviator, Mines, Bot
     const prof = await req('/api/me/profile', {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${login.data.token}` },
-      body: { displayName: 'Kavya S.', preferredLang: 'ta' },
+      body: { displayName: 'Kavya S.', preferredLang: 'kn' },
     })
     assert.equal(prof.status, 200)
-    assert.equal(prof.data.user.preferredLang, 'ta')
+    assert.equal(prof.data.user.preferredLang, 'kn')
 
     const hist = await req('/api/me/history', {
       headers: { Authorization: `Bearer ${login.data.token}` },

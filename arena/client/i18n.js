@@ -3,6 +3,7 @@ export const LANGUAGES = [
   { code: 'hi', label: 'हिन्दी' },
   { code: 'ta', label: 'தமிழ்' },
   { code: 'te', label: 'తెలుగు' },
+  { code: 'kn', label: 'ಕನ್ನಡ' },
 ]
 
 export const TRANSLATIONS = {
@@ -117,6 +118,34 @@ export const TRANSLATIONS = {
     profile: 'ప్రొఫైల్',
     history: 'చరిత్ర',
     refill: '+రీఫిల్',
+  },
+  kn: {
+    home: 'ಹೋಮ್',
+    cricket: 'ಕ್ರಿಕೆಟ್ ಲೈವ್',
+    sharemarket: 'ಶೇರ್ ಮಾರುಕಟ್ಟೆ',
+    spin: 'ಸ್ಪಿನ್ & ವಿನ್',
+    aviator: 'ಏವಿಯೇಟರ್',
+    mines: 'ಮೈನ್ಸ್ & ಮೈಂಡ್',
+    leaderboard: 'ಲೀಡರ್‌ಬೋರ್ಡ್',
+    together: 'ಒಟ್ಟಿಗೆ ಆಡಿ (ID)',
+    console: 'ಗೇಮ್ ಕನ್ಸೋಲ್',
+    adminDashboard: 'ಅಡ್ಮಿನ್ ಡ್ಯಾಶ್‌ಬೋರ್ಡ್',
+    downloadApk: 'APK ಡೌನ್‌ಲೋಡ್',
+    account: 'ಖಾತೆ',
+    createMarket: 'ಹೊಸ ಮಾರ್ಕೆಟ್',
+    liveCricketTitle: 'ಲೈವ್ ಕ್ರಿಕೆಟ್ ಮತ್ತು ಮಾರ್ಕೆಟ್ಸ್',
+    liveMatchBtn: '+ ಲೈವ್ ಮ್ಯಾಚ್',
+    betYes: 'ಹೌದು (YES)',
+    betNo: 'ಇಲ್ಲ (NO)',
+    chance: 'ಸಾಧ್ಯತೆ',
+    liveActivity: 'ಲೈವ್ ಚಟುವಟಿಕೆ',
+    topPlayers: 'ಅಗ್ರ ಆಟಗಾರರು',
+    signIn: 'ಸೈನ್ ಇನ್',
+    signUp: 'ಖಾತೆ ರಚಿಸಿ',
+    signOut: 'ಸೈನ್ ಔಟ್',
+    profile: 'ಪ್ರೊಫೈಲ್',
+    history: 'ಇತಿಹಾಸ',
+    refill: '+ರಿಫಿಲ್',
   },
 }
 

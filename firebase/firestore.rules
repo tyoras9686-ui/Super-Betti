@@ -156,8 +156,9 @@ service cloud.firestore {
                 || isValidUrl(request.resource.data.avatarUrl)));
     }
 
+    // Supported UI languages: English, Hindi, Tamil, Telugu, Kannada.
     function isValidLanguage(lang) {
-      return lang is string && lang in ['en', 'hi', 'ta', 'te'];
+      return lang is string && lang in ['en', 'hi', 'ta', 'te', 'kn'];
     }
 
     function isValidPlayerId(id) {
