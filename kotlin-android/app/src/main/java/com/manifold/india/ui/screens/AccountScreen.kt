@@ -6,11 +6,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.manifold.india.data.AdminSummary
 import com.manifold.india.data.RoomItem
 import com.manifold.india.data.UserProfile
 import com.manifold.india.i18n.SUPPORTED_LANGUAGES
@@ -25,21 +27,26 @@ fun AccountScreen(
     lang: String,
     hasToken: Boolean,
     rooms: List<RoomItem>,
+    adminSummary: AdminSummary?,
     onChangeLang: (String) -> Unit,
     onQuickId: suspend (String, String) -> Unit,
     onLogin: suspend (String, String) -> Unit,
-    onRegister: suspend (String, String, String, String) -> Unit,
+    onBiometricLogin: suspend (String) -> Unit,
+    onEnableBiometric: suspend () -> Unit,
+    onRegister: suspend (String, String, String, String, Boolean) -> Unit,
     onSaveProfile: suspend (String, String) -> Unit,
     onCreateRoom: suspend (String) -> Unit,
     onJoinRoom: suspend (String) -> Unit,
+    onRefreshAdmin: suspend () -> Unit,
     onLogout: () -> Unit,
 ) {
-    var mode by remember(hasToken) { mutableStateOf(if (hasToken) "profile" else "id") }
+    var mode by remember(hasToken) { mutableStateOf(if (hasToken) "profile" else "login") }
     var quickId by remember { mutableStateOf("") }
     var quickName by remember { mutableStateOf("") }
     var identifier by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
+    var bioLockSignup by remember { mutableStateOf(true) }
     var displayName by remember(user?.displayName) { mutableStateOf(user?.displayName ?: "") }
     var email by remember { mutableStateOf("") }
     var roomTitle by remember { mutableStateOf("") }
@@ -173,6 +180,29 @@ fun AccountScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(tr(lang, "saveProfile")) }
 
+                if (user?.biometricEnabled == false) {
+                    OutlinedButton(
+                        onClick = { scope.launch { onEnableBiometric() } },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Enable Fingerprint Unlock") }
+                }
+
+                if (user?.role == "admin") {
+                    Card(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Admin Live Overview", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                TextButton(onClick = { scope.launch { onRefreshAdmin() } }) { Text("Refresh") }
+                            }
+                            adminSummary?.let { s ->
+                                Text("Players: ${s.humanUsers} • Fingerprint: ${s.biometricUsers}", fontSize = 12.sp)
+                                Text("Live Cricket: ${s.liveMatches} • Open Markets: ${s.openMarkets}", fontSize = 12.sp)
+                                Text("Total Rounds: ${s.totalRounds} • Volume: Ṁ${s.totalVolume.toInt()}", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
                 if (hasToken) {
                     OutlinedButton(
                         onClick = onLogout,
@@ -186,7 +216,7 @@ fun AccountScreen(
                 OutlinedTextField(
                     value = identifier,
                     onValueChange = { identifier = it },
-                    label = { Text("Username or Email") },
+                    label = { Text("Player ID, Email, or Admin ID") },
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -199,13 +229,18 @@ fun AccountScreen(
                 Button(
                     onClick = { scope.launch { onLogin(identifier, password) } },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text(tr(lang, "signIn")) }
+                ) { Text("${tr(lang, "signIn")} (Player / Admin)") }
+                OutlinedButton(
+                    onClick = { scope.launch { onBiometricLogin(identifier) } },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Unlock with Fingerprint") }
 
                 HorizontalDivider()
+                Text("Create Account (ID + Password + Fingerprint)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
-                    label = { Text("New Username") },
+                    label = { Text("Player ID (e.g. rohan_07)") },
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -214,11 +249,15 @@ fun AccountScreen(
                     label = { Text("Email (optional)") },
                     modifier = Modifier.fillMaxWidth()
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = bioLockSignup, onCheckedChange = { bioLockSignup = it })
+                    Text("Enable Fingerprint Lock", fontSize = 12.sp)
+                }
                 Button(
-                    onClick = { scope.launch { onRegister(username, displayName.ifBlank { username }, email, password) } },
+                    onClick = { scope.launch { onRegister(username, displayName.ifBlank { username }, email, password, bioLockSignup) } },
                     colors = ButtonDefaults.buttonColors(containerColor = ManifoldTealYes),
                     modifier = Modifier.fillMaxWidth()
-                ) { Text(tr(lang, "signUp")) }
+                ) { Text("${tr(lang, "signUp")} (+Ṁ2,500)") }
             }
         }
     }

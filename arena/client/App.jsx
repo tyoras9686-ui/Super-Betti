@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { X } from 'lucide-react'
+import { Download, Shield, X } from 'lucide-react'
 import { callApi, subscribeLiveUpdates } from './apiClient'
 import { AccountModal } from './components/AccountModal'
+import { AdminDashboard } from './components/AdminDashboard'
 import { AviatorGame } from './components/AviatorGame'
 import { BetModal } from './components/BetModal'
 import { FeedContractCard } from './components/FeedContractCard'
@@ -13,7 +14,10 @@ import { SportsMatchCard } from './components/SportsMatchCard'
 import { LANGUAGES, t } from './i18n'
 
 export function App() {
-  const [activeTab, setActiveTab] = useState('home')
+  const isAdminUrl =
+    typeof window !== 'undefined' &&
+    (window.location.pathname.startsWith('/admin') || window.location.hash === '#admin')
+  const [activeTab, setActiveTab] = useState(isAdminUrl ? 'admin' : 'home')
   const [dark, setDark] = useState(false)
   const [lang, setLang] = useState(() => localStorage.getItem('sb_lang') || 'en')
   const [sessionToken, setSessionToken] = useState(() => localStorage.getItem('sb_token') || '')
@@ -27,7 +31,7 @@ export function App() {
   const [recentCrashes, setRecentCrashes] = useState([])
   const [overview, setOverview] = useState(null)
   const [betModal, setBetModal] = useState(null)
-  const [accountOpen, setAccountOpen] = useState(false)
+  const [accountOpen, setAccountOpen] = useState(isAdminUrl && !localStorage.getItem('sb_token'))
   const [createOpen, setCreateOpen] = useState(false)
   const [newMkt, setNewMkt] = useState({ category: 'cricket', question: '', description: '', prob: 50 })
   const [toastMsg, setToastMsg] = useState(null)
@@ -191,7 +195,15 @@ export function App() {
           <ManifoldCraneLogo className="h-7 w-7 stroke-primary-600 dark:stroke-white" />
           <span className="text-lg font-bold tracking-wider text-primary-600 dark:text-white">SUPER BETTI</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          <a
+            href="/downloads/superbetti.apk"
+            download="superbetti.apk"
+            className="inline-flex items-center gap-1 rounded-full border border-yes-600/30 bg-yes-500/10 px-2.5 py-1 text-xs font-bold text-yes-600"
+          >
+            <Download className="h-3.5 w-3.5" />
+            APK
+          </a>
           <select
             value={lang}
             onChange={(e) => handleChangeLang(e.target.value)}
@@ -225,6 +237,7 @@ export function App() {
           ['mines', t(lang, 'mines')],
           ['together', t(lang, 'together')],
           ['leaderboard', t(lang, 'leaderboard')],
+          ...(user?.role === 'admin' ? [['admin', t(lang, 'adminDashboard')]] : []),
         ].map(([id, label]) => (
           <button
             key={id}
@@ -420,7 +433,6 @@ export function App() {
                       className="mt-1 w-full rounded-lg border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
                     >
                       <option value="player-you">Aarav (Player)</option>
-                      <option value="admin-strategist">Lead Strategist (Admin)</option>
                     </select>
                   </label>
                   <label className="text-xs text-ink-500">
@@ -455,6 +467,32 @@ export function App() {
                 </div>
               </div>
             </div>
+          )}
+
+          {activeTab === 'admin' && (
+            user?.role === 'admin' ? (
+              <AdminDashboard
+                api={api}
+                onToast={toast}
+                onSimBall={(matchId) => handleSimBall(matchId)}
+                onSpawnMatch={() => api('/api/cricket/matches/spawn', { method: 'POST' }).then(refreshData)}
+                onResolveMarket={handleResolve}
+              />
+            ) : (
+              <div className="rounded-xl border border-ink-200 bg-canvas-0 p-6 text-center space-y-3">
+                <Shield className="mx-auto h-8 w-8 text-primary-600" />
+                <h2 className="text-lg font-bold text-ink-900">Admin Sign In Required</h2>
+                <p className="text-xs text-ink-500">
+                  Sign in with your Admin ID and password on the same Super Betti link to view all games, user accounts, and player behaviors.
+                </p>
+                <button
+                  onClick={() => setAccountOpen(true)}
+                  className="rounded-xl bg-primary-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-primary-700"
+                >
+                  Open Admin Sign In
+                </button>
+              </div>
+            )
           )}
         </main>
 
@@ -509,16 +547,19 @@ export function App() {
           setSessionToken(res.token)
           setUser(res.user)
           if (res.user?.preferredLang) handleChangeLang(res.user.preferredLang)
+          if (res.user?.role === 'admin') setActiveTab('admin')
         }}
         onLogout={() => {
           api('/api/auth/logout', { method: 'POST' }).catch(() => {})
           localStorage.removeItem('sb_token')
           setSessionToken('')
+          if (activeTab === 'admin') setActiveTab('home')
         }}
         onProfileUpdated={(updated) => {
           setUser(updated)
           if (updated?.preferredLang) handleChangeLang(updated.preferredLang)
         }}
+        onOpenAdmin={() => setActiveTab('admin')}
         onToast={toast}
       />
 

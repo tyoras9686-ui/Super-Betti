@@ -310,6 +310,71 @@ test('End-to-end HTTP API: Cricket, No-Politics guard, Spin, Aviator, Mines, Bot
     const mktList = await req('/api/markets?category=cricket')
     assert.ok(mktList.data.markets[0].bookie.backYes >= 1.02)
     assert.ok(mktList.data.markets[0].bookie.overroundPct >= 100)
+
+    // 11. Biometric Passkey + Password-protected ID + Admin Dashboard & Behavior Telemetry
+    const bioReg = await req('/api/auth/register', {
+      method: 'POST',
+      body: {
+        playerId: 'arjun_bio',
+        displayName: 'Arjun Bio',
+        password: 'mypassword9',
+        biometricEnabled: true,
+        credentialId: 'cred_arjun_01',
+      },
+    })
+    assert.equal(bioReg.status, 201)
+    assert.equal(bioReg.data.user.id, 'arjun_bio')
+    assert.equal(bioReg.data.user.biometricEnabled, true)
+
+    // Password-protected ID must reject passwordless quick-id takeover
+    const hijack = await req('/api/auth/quick-id', {
+      method: 'POST',
+      body: { playerId: 'arjun_bio' },
+    })
+    assert.equal(hijack.status, 400)
+
+    // Biometric passkey login succeeds
+    const bioLogin = await req('/api/auth/biometric/login', {
+      method: 'POST',
+      body: { identifier: 'arjun_bio', credentialId: 'cred_arjun_01' },
+    })
+    assert.equal(bioLogin.status, 200)
+    assert.ok(bioLogin.data.token.startsWith('sb_'))
+
+    // Non-admin blocked from admin dashboard
+    const playerDash = await req('/api/admin/dashboard', {
+      headers: { Authorization: `Bearer ${bioLogin.data.token}` },
+    })
+    assert.equal(playerDash.status, 403)
+
+    // Admin signs in via the same login endpoint and inspects users & games
+    const adminLogin = await req('/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'superadmin', password: process.env.ADMIN_PASSWORD || 'BettiAdmin@2026' },
+    })
+    assert.equal(adminLogin.status, 200)
+    assert.equal(adminLogin.data.user.role, 'admin')
+
+    const adminDash = await req('/api/admin/dashboard', {
+      headers: { Authorization: `Bearer ${adminLogin.data.token}` },
+    })
+    assert.equal(adminDash.status, 200)
+    assert.ok(adminDash.data.users.some((u) => u.id === 'arjun_bio' && u.biometricEnabled))
+    assert.ok(adminDash.data.summary.totalMarkets >= 10)
+
+    const userInspect = await req('/api/admin/users/arjun_bio', {
+      headers: { Authorization: `Bearer ${adminLogin.data.token}` },
+    })
+    assert.equal(userInspect.status, 200)
+    assert.equal(userInspect.data.passkeys.length, 1)
+
+    const grant = await req('/api/admin/users/arjun_bio/action', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminLogin.data.token}` },
+      body: { action: 'adjust_balance', amount: 500 },
+    })
+    assert.equal(grant.status, 200)
+    assert.equal(grant.data.user.balance, 3000)
   } finally {
     await srv.close()
   }

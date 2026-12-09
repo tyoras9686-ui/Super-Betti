@@ -9,6 +9,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -36,12 +37,14 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun ManifoldIndiaApp() {
     val api = remember { ArenaApiClient() }
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var tab by remember { mutableStateOf(0) }
     var lang by remember { mutableStateOf("en") }
     var user by remember { mutableStateOf<UserProfile?>(null) }
+    var adminSummary by remember { mutableStateOf<AdminSummary?>(null) }
     var matches by remember { mutableStateOf<List<CricketMatch>>(emptyList()) }
     var markets by remember { mutableStateOf<List<MarketItem>>(emptyList()) }
     var rooms by remember { mutableStateOf<List<RoomItem>>(emptyList()) }
@@ -213,6 +216,7 @@ fun ManifoldIndiaApp() {
                     lang = lang,
                     hasToken = !api.authToken.isNullOrBlank(),
                     rooms = rooms,
+                    adminSummary = adminSummary,
                     onChangeLang = { next -> lang = next },
                     onQuickId = { pid, dname ->
                         runCatching {
@@ -222,14 +226,61 @@ fun ManifoldIndiaApp() {
                     },
                     onLogin = { id, pw ->
                         runCatching {
-                            user = api.login(id, pw)
+                            val u = api.login(id, pw)
+                            user = u
+                            if (u.role == "admin") {
+                                adminSummary = runCatching { api.getAdminOverview() }.getOrNull()
+                            }
                             refreshAll()
                         }.onFailure { snackbarHostState.showSnackbar(it.message ?: "Login failed") }
                     },
-                    onRegister = { uname, dname, em, pw ->
+                    onBiometricLogin = { ident ->
+                        val saved = BiometricHelper.getSavedCredential(context, ident)
+                        if (saved == null) {
+                            snackbarHostState.showSnackbar("No fingerprint credential saved on this device for that ID")
+                        } else {
+                            BiometricHelper.promptFingerprint(
+                                context = context,
+                                onSuccess = {
+                                    scope.launch {
+                                        runCatching {
+                                            val u = api.loginBiometric(saved.first, saved.second)
+                                            user = u
+                                            if (u.role == "admin") {
+                                                adminSummary = runCatching { api.getAdminOverview() }.getOrNull()
+                                            }
+                                            refreshAll()
+                                        }.onFailure { snackbarHostState.showSnackbar(it.message ?: "Biometric login failed") }
+                                    }
+                                },
+                                onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                            )
+                        }
+                    },
+                    onEnableBiometric = {
+                        val u = user
+                        if (u != null) {
+                            val cred = BiometricHelper.getOrCreateCredentialId(context, u.id)
+                            BiometricHelper.promptFingerprint(
+                                context = context,
+                                onSuccess = {
+                                    scope.launch {
+                                        runCatching {
+                                            user = api.registerBiometric(cred)
+                                            snackbarHostState.showSnackbar("Fingerprint unlocked enabled")
+                                        }.onFailure { snackbarHostState.showSnackbar(it.message ?: "Failed") }
+                                    }
+                                },
+                                onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                            )
+                        }
+                    },
+                    onRegister = { uname, dname, em, pw, bioLock ->
                         runCatching {
-                            user = api.register(uname, dname, em, pw, lang)
+                            val cred = if (bioLock) BiometricHelper.getOrCreateCredentialId(context, uname) else null
+                            user = api.register(uname, dname, em, pw, lang, bioLock, cred)
                             refreshAll()
+                            snackbarHostState.showSnackbar("Account created! +Ṁ2,500")
                         }.onFailure { snackbarHostState.showSnackbar(it.message ?: "Signup failed") }
                     },
                     onSaveProfile = { dname, nextLang ->
@@ -253,9 +304,13 @@ fun ManifoldIndiaApp() {
                             snackbarHostState.showSnackbar("Joined ${r.code}")
                         }.onFailure { snackbarHostState.showSnackbar(it.message ?: "Join failed") }
                     },
+                    onRefreshAdmin = {
+                        runCatching { adminSummary = api.getAdminOverview() }
+                    },
                     onLogout = {
                         api.authToken = null
                         api.userId = "player-you"
+                        adminSummary = null
                         refreshAll()
                     }
                 )

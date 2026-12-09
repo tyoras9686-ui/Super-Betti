@@ -265,22 +265,63 @@ class ArenaApiClient(
         )
     }
 
-    suspend fun register(username: String, displayName: String, email: String, password: String, lang: String): UserProfile =
+    suspend fun register(
+        username: String,
+        displayName: String,
+        email: String,
+        password: String,
+        lang: String,
+        biometricEnabled: Boolean = false,
+        credentialId: String? = null,
+    ): UserProfile =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject()
+                .put("username", username)
+                .put("displayName", displayName)
+                .put("email", email)
+                .put("password", password)
+                .put("preferredLang", lang)
+                .put("biometricEnabled", biometricEnabled)
+            if (credentialId != null) body.put("credentialId", credentialId)
+            val res = postJson("/api/auth/register", body)
+            authToken = res.getString("token")
+            val u = parseUser(res.getJSONObject("user"))
+            userId = u.id
+            u
+        }
+
+    suspend fun registerBiometric(credentialId: String): UserProfile =
         withContext(Dispatchers.IO) {
             val res = postJson(
-                "/api/auth/register",
-                JSONObject()
-                    .put("username", username)
-                    .put("displayName", displayName)
-                    .put("email", email)
-                    .put("password", password)
-                    .put("preferredLang", lang)
+                "/api/auth/biometric/register",
+                JSONObject().put("credentialId", credentialId).put("deviceLabel", "Android Biometric")
+            )
+            parseUser(res.getJSONObject("user"))
+        }
+
+    suspend fun loginBiometric(identifier: String, credentialId: String): UserProfile =
+        withContext(Dispatchers.IO) {
+            val res = postJson(
+                "/api/auth/biometric/login",
+                JSONObject().put("identifier", identifier).put("credentialId", credentialId)
             )
             authToken = res.getString("token")
             val u = parseUser(res.getJSONObject("user"))
             userId = u.id
             u
         }
+
+    suspend fun getAdminOverview(): AdminSummary = withContext(Dispatchers.IO) {
+        val s = getJson("/api/admin/dashboard").getJSONObject("summary")
+        AdminSummary(
+            humanUsers = s.optInt("humanUsers", 0),
+            biometricUsers = s.optInt("biometricUsers", 0),
+            liveMatches = s.optInt("liveMatches", 0),
+            openMarkets = s.optInt("openMarkets", 0),
+            totalRounds = s.optInt("totalRoundsCount", 0),
+            totalVolume = s.optDouble("totalVolume", 0.0),
+        )
+    }
 
     suspend fun login(identifier: String, password: String): UserProfile =
         withContext(Dispatchers.IO) {
@@ -352,6 +393,7 @@ class ArenaApiClient(
         displayName = u.getString("displayName"),
         balance = u.getDouble("balance"),
         role = u.getString("role"),
+        biometricEnabled = u.optBoolean("biometricEnabled", false),
     )
 
     private fun parseAviator(obj: JSONObject): AviatorState {

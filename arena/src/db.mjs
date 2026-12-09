@@ -7,6 +7,12 @@ export function hashApiKey(key) {
   return crypto.createHash('sha256').update(key).digest('hex')
 }
 
+export function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex')
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex')
+  return `${salt}:${derived}`
+}
+
 export function createDatabase(dbPath = path.join(process.cwd(), 'data', 'arena.sqlite')) {
   if (dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true })
@@ -26,6 +32,9 @@ export function createDatabase(dbPath = path.join(process.cwd(), 'data', 'arena.
       avatar_url TEXT NOT NULL DEFAULT '',
       preferred_lang TEXT NOT NULL DEFAULT 'en',
       password_hash TEXT,
+      biometric_enabled INTEGER NOT NULL DEFAULT 0,
+      biometric_cred_id TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
       balance REAL NOT NULL DEFAULT 1000,
       is_bot INTEGER NOT NULL DEFAULT 0,
       role TEXT NOT NULL DEFAULT 'player',
@@ -33,8 +42,18 @@ export function createDatabase(dbPath = path.join(process.cwd(), 'data', 'arena.
       total_wagered REAL NOT NULL DEFAULT 0,
       total_won REAL NOT NULL DEFAULT 0,
       last_refill_at INTEGER NOT NULL DEFAULT 0,
+      last_active_at INTEGER NOT NULL DEFAULT 0,
       session_started_at INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS user_passkeys (
+      credential_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      public_key_b64 TEXT NOT NULL DEFAULT '',
+      device_label TEXT NOT NULL DEFAULT 'Device Biometric',
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id)
     );
 
     CREATE TABLE IF NOT EXISTS sessions (
@@ -176,6 +195,10 @@ export function createDatabase(dbPath = path.join(process.cwd(), 'data', 'arena.
     ['avatar_url', "ALTER TABLE users ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''"],
     ['preferred_lang', "ALTER TABLE users ADD COLUMN preferred_lang TEXT NOT NULL DEFAULT 'en'"],
     ['password_hash', 'ALTER TABLE users ADD COLUMN password_hash TEXT'],
+    ['biometric_enabled', 'ALTER TABLE users ADD COLUMN biometric_enabled INTEGER NOT NULL DEFAULT 0'],
+    ['biometric_cred_id', 'ALTER TABLE users ADD COLUMN biometric_cred_id TEXT'],
+    ['status', "ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'"],
+    ['last_active_at', 'ALTER TABLE users ADD COLUMN last_active_at INTEGER NOT NULL DEFAULT 0'],
   ]
   for (const [col, sql] of migrations) {
     if (!existingCols.has(col)) {
@@ -203,9 +226,29 @@ export function withTransaction(db, fn) {
   }
 }
 
+export function ensureAdminAccount(db) {
+  const adminPass = process.env.ADMIN_PASSWORD || 'BettiAdmin@2026'
+  const existing = db.prepare("SELECT id, password_hash FROM users WHERE id = 'superadmin' OR username = 'superadmin'").get()
+  const now = Date.now()
+  if (!existing) {
+    db.prepare(`
+      INSERT INTO users (
+        id, username, display_name, password_hash, balance, is_bot, role, status,
+        api_key_hash, last_refill_at, last_active_at, session_started_at, created_at
+      ) VALUES ('superadmin', 'superadmin', 'Super Admin', ?, 250000, 0, 'admin', 'active', ?, ?, ?, ?, ?)
+    `).run(hashPassword(adminPass), hashApiKey('superadmin-local-key'), now, now, now, now)
+  } else if (!existing.password_hash) {
+    db.prepare("UPDATE users SET password_hash = ?, role = 'admin', status = 'active' WHERE id = ?").run(
+      hashPassword(adminPass),
+      existing.id
+    )
+  }
+}
+
 export function seedDatabase(db) {
+  ensureAdminAccount(db)
   const userCount = db.prepare('SELECT COUNT(*) as cnt FROM users').get().cnt
-  if (userCount > 0) return { botKeys: {} }
+  if (userCount > 1) return { botKeys: {} }
 
   const now = Date.now()
   const botAccounts = [

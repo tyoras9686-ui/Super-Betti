@@ -251,6 +251,24 @@ class LocalBrowserEngine {
       }
     })()
     this.db = saved && saved.markets ? saved : createInitialState()
+    if (!this.db.users.some((u) => u.id === 'superadmin')) {
+      this.db.users.unshift({
+        id: 'superadmin',
+        username: 'superadmin',
+        displayName: 'Super Admin',
+        password: 'BettiAdmin@2026',
+        balance: 250000,
+        role: 'admin',
+        status: 'active',
+        biometricEnabled: false,
+        preferredLang: 'en',
+        bio: '',
+        totalWagered: 0,
+        totalWon: 0,
+        lastActiveAt: Date.now(),
+        createdAt: Date.now(),
+      })
+    }
     this.minesGame = null
     this.listeners = new Set()
     this.recentCrashes = [1.84, 3.12, 1.07, 6.45, 2.15, 1.42]
@@ -500,7 +518,12 @@ class LocalBrowserEngine {
         .replace(/[^a-z0-9_-]/g, '')
       if (cleanId.length < 3) throw new Error('Player ID must be at least 3 characters')
       let found = this.db.users.find((u) => u.id === cleanId || u.username === cleanId)
-      if (!found) {
+      if (found) {
+        if (found.status === 'suspended') throw new Error('Account is suspended by Admin')
+        if (found.password) throw new Error('This Player ID has a password. Sign in with Password or Fingerprint.')
+        found.lastActiveAt = Date.now()
+        this.save()
+      } else {
         found = {
           id: cleanId,
           username: cleanId,
@@ -509,8 +532,12 @@ class LocalBrowserEngine {
           bio: '',
           balance: 2500,
           role: 'player',
+          status: 'active',
+          biometricEnabled: false,
           totalWagered: 0,
           totalWon: 0,
+          lastActiveAt: Date.now(),
+          createdAt: Date.now(),
         }
         this.db.users.push(found)
         this.save()
@@ -551,28 +578,76 @@ class LocalBrowserEngine {
       return { room }
     }
     if (path === '/api/auth/register' && method === 'POST') {
-      const id = `usr-${Date.now().toString(36)}`
+      const cleanId = String(body.username || body.playerId || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '')
+      if (cleanId.length < 3) throw new Error('Player ID must be at least 3 characters')
+      if (!body.password || String(body.password).length < 6) throw new Error('Password must be at least 6 characters')
+      if (this.db.users.some((u) => u.id.toLowerCase() === cleanId || u.username.toLowerCase() === cleanId)) {
+        throw new Error('Player ID is already registered')
+      }
       const newU = {
-        id,
-        username: String(body.username || 'player').toLowerCase(),
-        displayName: body.displayName || body.username || 'Player',
+        id: cleanId,
+        username: cleanId,
+        displayName: body.displayName || cleanId,
         email: body.email || null,
+        phone: body.phone || null,
+        password: String(body.password),
+        biometricEnabled: Boolean(body.biometricEnabled && body.credentialId),
+        credentialId: body.credentialId || null,
         preferredLang: body.preferredLang || 'en',
         bio: '',
         balance: 2500,
         role: 'player',
+        status: 'active',
         totalWagered: 0,
         totalWon: 0,
+        lastActiveAt: Date.now(),
+        createdAt: Date.now(),
       }
       this.db.users.push(newU)
       this.save()
-      return { user: newU, token: `local_${id}` }
+      return { user: newU, token: `local_${cleanId}` }
     }
     if (path === '/api/auth/login' && method === 'POST') {
+      const ident = String(body.identifier || '').trim().toLowerCase()
       const found = this.db.users.find(
-        (u) => u.username === String(body.identifier).toLowerCase() || u.email === body.identifier
+        (u) =>
+          u.id.toLowerCase() === ident ||
+          u.username.toLowerCase() === ident ||
+          (u.email && u.email.toLowerCase() === ident) ||
+          (u.phone && u.phone === String(body.identifier).trim())
       )
-      if (!found) throw new Error('Account not found (try Create Account first)')
+      if (!found || (found.password && found.password !== String(body.password))) {
+        throw new Error('Invalid Player ID or password')
+      }
+      if (found.status === 'suspended') throw new Error('Account is suspended by Admin')
+      found.lastActiveAt = Date.now()
+      this.save()
+      return { user: found, token: `local_${found.id}` }
+    }
+    if (path === '/api/auth/biometric/register' && method === 'POST') {
+      if (!body.credentialId) throw new Error('Biometric credential required')
+      user.biometricEnabled = true
+      user.credentialId = body.credentialId
+      user.lastActiveAt = Date.now()
+      this.save()
+      return { user }
+    }
+    if (path === '/api/auth/biometric/login' && method === 'POST') {
+      const found = this.db.users.find(
+        (u) =>
+          u.biometricEnabled &&
+          u.credentialId === body.credentialId &&
+          (!body.identifier ||
+            u.id.toLowerCase() === String(body.identifier).trim().toLowerCase() ||
+            u.username.toLowerCase() === String(body.identifier).trim().toLowerCase())
+      )
+      if (!found) throw new Error('Fingerprint / Passkey not recognized')
+      if (found.status === 'suspended') throw new Error('Account is suspended by Admin')
+      found.lastActiveAt = Date.now()
+      this.save()
       return { user: found, token: `local_${found.id}` }
     }
     if (path === '/api/me/profile' && method === 'PATCH') {
@@ -816,6 +891,80 @@ class LocalBrowserEngine {
       Object.assign(this.db.config, body)
       this.save()
       return { config: this.db.config }
+    }
+    if (path === '/api/admin/dashboard') {
+      if (user.role !== 'admin') throw new Error('Admin privileges required')
+      const users = this.db.users.map((u) => {
+        const rounds = this.db.gameRounds.filter((g) => g.user_id === u.id)
+        const bets = this.db.recentBets.filter((b) => b.display_name === u.displayName)
+        const wins = rounds.filter((r) => r.payout > r.stake).length
+        const avgStake = rounds.length ? Math.round(rounds.reduce((s, r) => s + r.stake, 0) / rounds.length) : 0
+        return {
+          ...u,
+          status: u.status || 'active',
+          biometricEnabled: Boolean(u.biometricEnabled),
+          isBot: Boolean(u.id?.startsWith('p-') && !u.password),
+          netPnl: Math.round(((u.totalWon || 0) - (u.totalWagered || 0)) * 100) / 100,
+          betsCount: bets.length,
+          roundsCount: rounds.length,
+          avgStake,
+          winRatePct: rounds.length ? Math.round((wins / rounds.length) * 1000) / 10 : 0,
+          favoriteGame: rounds[0]?.game_type || (bets.length ? 'markets' : 'none'),
+          riskTier: avgStake >= 250 ? 'High-Roller' : avgStake >= 50 ? 'Balanced' : 'Steady',
+          lastActiveAt: u.lastActiveAt || Date.now(),
+        }
+      })
+      return {
+        summary: {
+          totalUsers: users.length,
+          humanUsers: users.filter((u) => !u.isBot).length,
+          biometricUsers: users.filter((u) => u.biometricEnabled).length,
+          active24h: users.length,
+          totalMarkets: this.db.markets.length,
+          openMarkets: this.db.markets.filter((m) => !m.isResolved).length,
+          liveMatches: this.db.matches.filter((m) => m.status === 'LIVE').length,
+          totalMatches: this.db.matches.length,
+          totalRooms: (this.db.rooms || []).length,
+          totalRoundsCount: this.db.gameRounds.length,
+          totalBetsCount: this.db.recentBets.length,
+          totalHumanSupply: Math.round(users.filter((u) => !u.isBot).reduce((s, u) => s + u.balance, 0)),
+          totalVolume: Math.round(users.reduce((s, u) => s + (u.totalWagered || 0), 0)),
+        },
+        users,
+        games: {
+          statsByGame: [{ game_type: 'spin', rounds: this.db.gameRounds.length, total_staked: 0, total_payout: 0, actual_rtp: 0.96 }],
+          recentRounds: this.db.gameRounds.slice(0, 25),
+        },
+        markets: this.db.markets,
+        matches: this.db.matches,
+        rooms: this.db.rooms || [],
+        recentBets: this.db.recentBets,
+        config: this.db.config,
+      }
+    }
+    if (path.startsWith('/api/admin/users/') && path.endsWith('/action') && method === 'POST') {
+      if (user.role !== 'admin') throw new Error('Admin privileges required')
+      const targetId = path.split('/')[4]
+      const target = this.db.users.find((u) => u.id === targetId || u.username === targetId)
+      if (!target) throw new Error('User not found')
+      if (body.action === 'adjust_balance') target.balance = Math.max(0, target.balance + Number(body.amount || 0))
+      if (body.action === 'set_status') target.status = body.status === 'suspended' ? 'suspended' : 'active'
+      if (body.action === 'set_role') target.role = body.role === 'admin' ? 'admin' : 'player'
+      this.save()
+      return { user: target, bets: [], gameRounds: [], txns: [], passkeys: [] }
+    }
+    if (path.startsWith('/api/admin/users/')) {
+      if (user.role !== 'admin') throw new Error('Admin privileges required')
+      const targetId = path.split('/')[4]
+      const target = this.db.users.find((u) => u.id === targetId || u.username === targetId)
+      if (!target) throw new Error('User not found')
+      return {
+        user: target,
+        bets: this.db.recentBets.filter((b) => b.display_name === target.displayName),
+        gameRounds: this.db.gameRounds.filter((g) => g.user_id === target.id),
+        txns: [],
+        passkeys: target.credentialId ? [{ credential_id: target.credentialId, device_label: 'Device Biometric', created_at: Date.now() }] : [],
+      }
     }
 
     return {}

@@ -1,11 +1,21 @@
 import crypto from 'node:crypto'
+import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
 import { WebSocketServer } from 'ws'
+import { applyAdminUserAction, getAdminDashboard, getAdminUserDetail } from './admin-service.mjs'
 import { AviatorEngine } from './aviator-service.mjs'
-import { getUserHistory, loginByIdOnly, loginUser, registerUser, updateProfile } from './auth.mjs'
+import {
+  getUserHistory,
+  loginByIdOnly,
+  loginUser,
+  loginWithBiometric,
+  registerBiometricPasskey,
+  registerUser,
+  updateProfile,
+} from './auth.mjs'
 import { BotWorkerService } from './bots.mjs'
 import {
   advanceCricketBall,
@@ -121,6 +131,20 @@ export function createArenaApp({
       res.status(401).json({ error: 'Unauthorized user or invalid API key' })
       return null
     }
+    if (user.status === 'suspended') {
+      res.status(403).json({ error: 'Account is suspended by Admin' })
+      return null
+    }
+    return user
+  }
+
+  function requireAdmin(req, res) {
+    const user = requireUser(req, res)
+    if (!user) return null
+    if (user.role !== 'admin') {
+      res.status(403).json({ error: 'Admin privileges required' })
+      return null
+    }
     return user
   }
 
@@ -135,14 +159,32 @@ export function createArenaApp({
       bio: u.bio || '',
       avatarUrl: u.avatar_url || '',
       preferredLang: u.preferred_lang || 'en',
+      biometricEnabled: Boolean(u.biometric_enabled),
+      status: u.status || 'active',
       balance: Math.round(u.balance * 100) / 100,
       role: u.role,
       totalWagered: Math.round((u.total_wagered ?? 0) * 100) / 100,
       totalWon: Math.round((u.total_won ?? 0) * 100) / 100,
       lastRefillAt: u.last_refill_at,
+      lastActiveAt: u.last_active_at || u.created_at,
       sessionStartedAt: u.session_started_at,
     }
   }
+
+  app.get('/downloads/superbetti.apk', (_req, res) => {
+    const candidates = [
+      path.join(DIST_DIR, 'downloads', 'superbetti.apk'),
+      path.join(PUBLIC_DIR, 'downloads', 'superbetti.apk'),
+      path.join(__dirname, '..', '..', 'superbetti.apk'),
+    ]
+    const apkPath = candidates.find((p) => fs.existsSync(p))
+    if (!apkPath) {
+      return res.status(404).json({ error: 'APK file not yet built on server' })
+    }
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive')
+    res.setHeader('Content-Disposition', 'attachment; filename="superbetti.apk"')
+    res.sendFile(apkPath)
+  })
 
   app.get('/healthz', (_req, res) => {
     res.json({ ok: true, mode: 'PLAY_ONLY_NO_KYC_INDIA', firebase: firebaseBackend.getStatus() })
@@ -256,6 +298,58 @@ export function createArenaApp({
       db.prepare('DELETE FROM sessions WHERE token = ?').run(authHeader.slice(7).trim())
     }
     res.json({ ok: true })
+  })
+
+  app.post('/api/auth/biometric/register', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    try {
+      const updated = registerBiometricPasskey(db, user.id, req.body || {})
+      res.json({ user: formatPublicUser(updated) })
+    } catch (err) {
+      res.status(400).json({ error: err.message })
+    }
+  })
+
+  app.post('/api/auth/biometric/login', (req, res) => {
+    try {
+      const result = loginWithBiometric(db, req.body || {})
+      res.json({
+        user: formatPublicUser(result.user),
+        token: result.token,
+        expiresAt: result.expiresAt,
+      })
+    } catch (err) {
+      res.status(401).json({ error: err.message })
+    }
+  })
+
+  // --- Admin Dashboard Endpoints (Admin role only) ---
+  app.get('/api/admin/dashboard', (req, res) => {
+    const admin = requireAdmin(req, res)
+    if (!admin) return
+    res.json(getAdminDashboard(db, getConfig, listMarkets, listCricketMatches))
+  })
+
+  app.get('/api/admin/users/:userId', (req, res) => {
+    const admin = requireAdmin(req, res)
+    if (!admin) return
+    try {
+      res.json(getAdminUserDetail(db, req.params.userId))
+    } catch (err) {
+      res.status(404).json({ error: err.message })
+    }
+  })
+
+  app.post('/api/admin/users/:userId/action', (req, res) => {
+    const admin = requireAdmin(req, res)
+    if (!admin) return
+    try {
+      const detail = applyAdminUserAction(db, req.params.userId, req.body || {})
+      res.json(detail)
+    } catch (err) {
+      res.status(400).json({ error: err.message })
+    }
   })
 
   app.patch('/api/me/profile', (req, res) => {

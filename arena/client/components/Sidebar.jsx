@@ -1,5 +1,6 @@
 import {
   Disc,
+  Download,
   Flame,
   Globe,
   Grid3X3,
@@ -7,6 +8,7 @@ import {
   Moon,
   Plane,
   PlusCircle,
+  Shield,
   SlidersHorizontal,
   Sun,
   TrendingUp,
@@ -91,6 +93,20 @@ export function Sidebar({
           )
         })}
 
+        {user?.role === 'admin' && (
+          <button
+            onClick={() => setActiveTab('admin')}
+            className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-semibold transition ${
+              activeTab === 'admin'
+                ? 'bg-primary-600 text-white'
+                : 'text-primary-600 hover:bg-primary-100/70'
+            }`}
+          >
+            <Shield className="h-5 w-5 shrink-0" />
+            <span className="truncate">{t(lang, 'adminDashboard')}</span>
+          </button>
+        )}
+
         <div className="flex items-center gap-2 px-3 py-1.5 text-sm text-ink-600">
           <Globe className="h-4 w-4 shrink-0" />
           <select
@@ -121,6 +137,15 @@ export function Sidebar({
           <PlusCircle className="h-4 w-4" />
           <span>{t(lang, 'createMarket')}</span>
         </button>
+
+        <a
+          href="/downloads/superbetti.apk"
+          download="superbetti.apk"
+          className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-ink-200 bg-canvas-0 px-3 py-2 text-xs font-semibold text-ink-800 transition hover:border-primary-500 hover:text-primary-600"
+        >
+          <Download className="h-4 w-4 text-yes-600" />
+          <span>{t(lang, 'downloadApk')}</span>
+        </a>
       </div>
 
       {user && (

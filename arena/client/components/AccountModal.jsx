@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { X } from 'lucide-react'
+import { Download, Fingerprint, Shield, X } from 'lucide-react'
+import { enrollBiometricPasskey, verifyBiometricPasskey } from '../biometric'
 import { LANGUAGES, t } from '../i18n'
 
 export function AccountModal({
@@ -12,9 +13,10 @@ export function AccountModal({
   onAuthSuccess,
   onLogout,
   onProfileUpdated,
+  onOpenAdmin,
   onToast,
 }) {
-  const [tab, setTab] = useState(hasToken ? 'profile' : 'quickid')
+  const [tab, setTab] = useState(hasToken ? 'profile' : 'login')
   const [quickId, setQuickId] = useState('')
   const [quickName, setQuickName] = useState('')
   const [loginForm, setLoginForm] = useState({ identifier: '', password: '' })
@@ -24,6 +26,7 @@ export function AccountModal({
     email: '',
     phone: '',
     password: '',
+    biometricEnabled: true,
     preferredLang: lang,
   })
   const [profileForm, setProfileForm] = useState({
@@ -62,10 +65,47 @@ export function AccountModal({
   async function submitRegister(e) {
     e.preventDefault()
     try {
-      const res = await api('/api/auth/register', { method: 'POST', body: regForm })
+      let bioPayload = { biometricEnabled: false }
+      if (regForm.biometricEnabled) {
+        try {
+          const enrolled = await enrollBiometricPasskey(regForm.username, regForm.displayName || regForm.username)
+          bioPayload = { biometricEnabled: true, ...enrolled }
+        } catch {
+          bioPayload = { biometricEnabled: false }
+        }
+      }
+      const res = await api('/api/auth/register', { method: 'POST', body: { ...regForm, ...bioPayload } })
       onAuthSuccess(res)
       onClose()
-      onToast(`Account created! +Ṁ2,500 bonus`)
+      onToast(
+        bioPayload.biometricEnabled
+          ? `ID @${res.user.id} created with Fingerprint Lock! +Ṁ2,500`
+          : `ID @${res.user.id} created! +Ṁ2,500 bonus`
+      )
+    } catch (err) {
+      onToast(err.message, true)
+    }
+  }
+
+  async function handleBiometricLogin() {
+    try {
+      const payload = await verifyBiometricPasskey(loginForm.identifier)
+      const res = await api('/api/auth/biometric/login', { method: 'POST', body: payload })
+      onAuthSuccess(res)
+      onClose()
+      onToast(`Fingerprint verified: ${res.user.displayName}`)
+    } catch (err) {
+      onToast(err.message, true)
+    }
+  }
+
+  async function handleEnableBiometricOnProfile() {
+    if (!user) return
+    try {
+      const enrolled = await enrollBiometricPasskey(user.id, user.displayName)
+      const res = await api('/api/auth/biometric/register', { method: 'POST', body: enrolled })
+      onProfileUpdated(res.user)
+      onToast('Fingerprint / Passkey enabled on this device')
     } catch (err) {
       onToast(err.message, true)
     }
@@ -201,13 +241,34 @@ export function AccountModal({
               ))}
             </select>
 
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="submit"
                 className="flex-1 rounded-xl bg-primary-600 py-2.5 text-sm font-bold text-white hover:bg-primary-700"
               >
                 Save Profile
               </button>
+              {!user?.biometricEnabled && (
+                <button
+                  type="button"
+                  onClick={handleEnableBiometricOnProfile}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-primary-600/40 px-3 py-2.5 text-xs font-semibold text-primary-600 hover:bg-primary-600/10"
+                >
+                  <Fingerprint className="h-4 w-4" /> Enable Fingerprint
+                </button>
+              )}
+              {user?.role === 'admin' && onOpenAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenAdmin()
+                    onClose()
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-yes-600 px-3 py-2.5 text-xs font-bold text-white hover:bg-yes-500"
+                >
+                  <Shield className="h-4 w-4" /> Admin Console
+                </button>
+              )}
               {hasToken && (
                 <button
                   type="button"
@@ -228,7 +289,7 @@ export function AccountModal({
           <form onSubmit={submitLogin} className="mt-4 space-y-3">
             <input
               required
-              placeholder="Username, Email, or Phone"
+              placeholder="Player ID, Username, Email, or Admin ID"
               value={loginForm.identifier}
               onChange={(e) => setLoginForm((p) => ({ ...p, identifier: e.target.value }))}
               className="w-full rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2.5 text-sm text-ink-900"
@@ -245,16 +306,34 @@ export function AccountModal({
               type="submit"
               className="w-full rounded-xl bg-primary-600 py-2.5 text-sm font-bold text-white hover:bg-primary-700"
             >
-              {t(lang, 'signIn')}
+              {t(lang, 'signIn')} (Player / Admin)
+            </button>
+            <button
+              type="button"
+              onClick={handleBiometricLogin}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-ink-200 bg-canvas-50 py-2.5 text-xs font-semibold text-ink-800 hover:bg-ink-100"
+            >
+              <Fingerprint className="h-4 w-4 text-primary-600" />
+              Sign In with Fingerprint / Passkey
             </button>
           </form>
         )}
 
         {tab === 'register' && (
           <form onSubmit={submitRegister} className="mt-4 space-y-2.5">
+            <div className="flex items-center justify-between text-xs text-ink-500">
+              <span>Choose your unique Player ID &amp; Password</span>
+              <button
+                type="button"
+                onClick={() => setRegForm((p) => ({ ...p, username: `sb_${Math.floor(1000 + Math.random() * 9000)}` }))}
+                className="font-semibold text-primary-600 hover:underline"
+              >
+                Generate ID
+              </button>
+            </div>
             <input
               required
-              placeholder="Username (e.g. rohan_cricket)"
+              placeholder="Player ID (e.g. rohan_07)"
               value={regForm.username}
               onChange={(e) => setRegForm((p) => ({ ...p, username: e.target.value }))}
               className="w-full rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
@@ -285,11 +364,21 @@ export function AccountModal({
               required
               type="password"
               minLength={6}
-              placeholder="Password (min 6 chars)"
+              placeholder="Set Password (min 6 chars)"
               value={regForm.password}
               onChange={(e) => setRegForm((p) => ({ ...p, password: e.target.value }))}
               className="w-full rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
             />
+            <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2 text-xs font-medium text-ink-800">
+              <input
+                type="checkbox"
+                checked={regForm.biometricEnabled}
+                onChange={(e) => setRegForm((p) => ({ ...p, biometricEnabled: e.target.checked }))}
+                className="h-4 w-4 accent-primary-600"
+              />
+              <Fingerprint className="h-4 w-4 text-primary-600" />
+              <span>Enable Fingerprint / Device Biometric Unlock</span>
+            </label>
             <button
               type="submit"
               className="w-full rounded-xl bg-yes-600 py-2.5 text-sm font-bold text-white hover:bg-yes-500"
@@ -325,6 +414,17 @@ export function AccountModal({
             )}
           </div>
         )}
+        <div className="mt-4 border-t border-ink-100 pt-3 flex items-center justify-between text-xs">
+          <span className="text-ink-500">Android App (`superbetti.apk`)</span>
+          <a
+            href="/downloads/superbetti.apk"
+            download="superbetti.apk"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-ink-100 px-3 py-1.5 font-semibold text-ink-900 hover:bg-ink-200"
+          >
+            <Download className="h-3.5 w-3.5 text-primary-600" />
+            Download APK
+          </a>
+        </div>
       </div>
     </div>
   )

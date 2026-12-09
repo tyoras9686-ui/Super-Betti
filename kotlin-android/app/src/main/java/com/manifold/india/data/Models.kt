@@ -6,6 +6,16 @@ data class UserProfile(
     val displayName: String,
     val balance: Double,
     val role: String,
+    val biometricEnabled: Boolean = false,
+)
+
+data class AdminSummary(
+    val humanUsers: Int = 0,
+    val biometricUsers: Int = 0,
+    val liveMatches: Int = 0,
+    val openMarkets: Int = 0,
+    val totalRounds: Int = 0,
+    val totalVolume: Double = 0.0,
 )
 
 data class CricketMatch(
