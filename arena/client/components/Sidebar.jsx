@@ -16,6 +16,7 @@ import {
   UserCircle2,
   Users,
 } from 'lucide-react'
+import { APK_DOWNLOAD_URL } from '../apiClient'
 import { LANGUAGES, t } from '../i18n'
 
 export function ManifoldCraneLogo({ className = 'h-8 w-8' }) {
@@ -139,8 +140,10 @@ export function Sidebar({
         </button>
 
         <a
-          href="/downloads/superbetti.apk"
+          href={APK_DOWNLOAD_URL}
           download="superbetti.apk"
+          target="_blank"
+          rel="noopener noreferrer"
           className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-ink-200 bg-canvas-0 px-3 py-2 text-xs font-semibold text-ink-800 transition hover:border-primary-500 hover:text-primary-600"
         >
           <Download className="h-4 w-4 text-yes-600" />

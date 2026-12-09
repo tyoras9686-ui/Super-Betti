@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Download, Fingerprint, Shield, X } from 'lucide-react'
+import { APK_DOWNLOAD_URL } from '../apiClient'
 import { enrollBiometricPasskey, verifyBiometricPasskey } from '../biometric'
 import { LANGUAGES, t } from '../i18n'
 
@@ -417,8 +418,10 @@ export function AccountModal({
         <div className="mt-4 border-t border-ink-100 pt-3 flex items-center justify-between text-xs">
           <span className="text-ink-500">Android App (`superbetti.apk`)</span>
           <a
-            href="/downloads/superbetti.apk"
+            href={APK_DOWNLOAD_URL}
             download="superbetti.apk"
+            target="_blank"
+            rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 rounded-lg bg-ink-100 px-3 py-1.5 font-semibold text-ink-900 hover:bg-ink-200"
           >
             <Download className="h-3.5 w-3.5 text-primary-600" />

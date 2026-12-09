@@ -2,6 +2,12 @@ import { getLocalEngine } from './localEngine'
 
 const REMOTE_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
 
+export const APK_DOWNLOAD_URL =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    ? '/downloads/superbetti.apk'
+    : 'https://github.com/tyoras9686-ui/Super-Betti/releases/latest/download/superbetti.apk'
+
 let modePromise = null
 
 export async function detectBackendMode() {

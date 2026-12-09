@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Download, Shield, X } from 'lucide-react'
-import { callApi, subscribeLiveUpdates } from './apiClient'
+import { APK_DOWNLOAD_URL, callApi, subscribeLiveUpdates } from './apiClient'
 import { AccountModal } from './components/AccountModal'
 import { AdminDashboard } from './components/AdminDashboard'
 import { AviatorGame } from './components/AviatorGame'
@@ -197,8 +197,10 @@ export function App() {
         </div>
         <div className="flex items-center gap-1.5">
           <a
-            href="/downloads/superbetti.apk"
+            href={APK_DOWNLOAD_URL}
             download="superbetti.apk"
+            target="_blank"
+            rel="noopener noreferrer"
             className="inline-flex items-center gap-1 rounded-full border border-yes-600/30 bg-yes-500/10 px-2.5 py-1 text-xs font-bold text-yes-600"
           >
             <Download className="h-3.5 w-3.5" />
