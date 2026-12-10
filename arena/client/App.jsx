@@ -57,8 +57,19 @@ export function App() {
   }
 
   async function refreshData() {
-    const [meRes, usersRes, mktRes, matchRes, avRes, ovRes] = await Promise.all([
-      api('/api/me'),
+    let meRes
+    try {
+      meRes = await api('/api/me')
+    } catch (err) {
+      if (sessionToken) {
+        localStorage.removeItem('sb_token')
+        setSessionToken('')
+        meRes = await callApi('/api/me', {}, { sessionToken: '', userId: 'player-you' })
+      } else {
+        throw err
+      }
+    }
+    const [usersRes, mktRes, matchRes, avRes, ovRes] = await Promise.all([
       api('/api/users'),
       api('/api/markets'),
       api('/api/cricket/matches'),
@@ -90,8 +101,8 @@ export function App() {
       } else if (msg.type === 'aviator:state') {
         setAviatorState(msg.payload)
         if (msg.payload.phase === 'CRASHED') {
-          api('/api/games/aviator/state').then((d) => setRecentCrashes(d.recentCrashes || []))
-          api('/api/me').then((m) => setUser(m.user))
+          api('/api/games/aviator/state').then((d) => setRecentCrashes(d.recentCrashes || [])).catch(() => {})
+          api('/api/me').then((m) => setUser(m.user)).catch(() => {})
         }
       } else if (msg.type === 'aviator:tick') {
         setAviatorState((prev) => (prev ? { ...prev, multiplier: msg.payload.multiplier, bets: msg.payload.bets } : prev))

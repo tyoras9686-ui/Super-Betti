@@ -10,14 +10,35 @@ export function MinesGame({ api, onUserUpdate, onToast }) {
   const [calInputs, setCalInputs] = useState({})
 
   useEffect(() => {
-    api('/api/games/calibration/questions').then((d) => setQuestions(d.questions || []))
+    api('/api/games/calibration/questions').then((d) => setQuestions(d.questions || [])).catch(() => {})
+    api('/api/games/mines/state')
+      .then((d) => {
+        if (d.active) {
+          setStake(d.active.stake)
+          setMinesCount(d.active.minesCount)
+          setBoard({
+            active: true,
+            revealed: d.active.revealed || [],
+            mines: [],
+            mult: d.active.currentMultiplier || 1,
+            nextProb: d.active.nextTileProb,
+            payout: Math.round(d.active.stake * (d.active.currentMultiplier || 1) * 100) / 100,
+          })
+        }
+      })
+      .catch(() => {})
   }, [])
 
   async function startMines() {
+    const cleanStake = Number(stake)
+    if (!Number.isFinite(cleanStake) || cleanStake < 1) {
+      onToast('Enter a valid stake >= 1', true)
+      return
+    }
     try {
       const res = await api('/api/games/mines/start', {
         method: 'POST',
-        body: { stake: Number(stake), minesCount: Number(minesCount) },
+        body: { stake: cleanStake, minesCount: Number(minesCount) },
       })
       onUserUpdate(res.user)
       setBoard({ active: true, revealed: [], mines: [], mult: 1, nextProb: res.nextTileProb, payout: 0 })

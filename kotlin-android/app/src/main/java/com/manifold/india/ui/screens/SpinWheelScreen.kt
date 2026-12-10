@@ -32,6 +32,7 @@ fun SpinWheelScreen(
     selectedMode: String,
     onChangeMode: (String) -> Unit,
     onPlaySpin: suspend (Double, String) -> SpinResult,
+    onError: suspend (String) -> Unit = {},
 ) {
     var stakeText by remember { mutableStateOf("50") }
     var spinning by remember { mutableStateOf(false) }
@@ -104,7 +105,7 @@ fun SpinWheelScreen(
         }
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("safe" to "Steady", "balanced" to "Classic", "high_roller" to "20x Surge").forEach { (id, label) ->
+            listOf("safe" to "Steady", "balanced" to "Classic", "high_roller" to "High Surge").forEach { (id, label) ->
                 FilterChip(
                     selected = selectedMode == id,
                     onClick = { onChangeMode(id) },
@@ -147,16 +148,19 @@ fun SpinWheelScreen(
                             if (s.index == res.segment.index) {
                                 val mid = acc + span / 2f
                                 val targetMod = (360f - (mid % 360f)) % 360f
-                                val base = rotation.value - (rotation.value % 360f)
+                                val normBase = ((rotation.value % 360f) + 360f) % 360f
+                                val targetVal = rotation.value - normBase + 1800f + targetMod
                                 rotation.animateTo(
-                                    targetValue = base + 1800f + targetMod,
-                                    animationSpec = tween(durationMillis = 1700, easing = FastOutSlowInEasing)
+                                    targetValue = targetVal,
+                                    animationSpec = tween(durationMillis = 1900, easing = FastOutSlowInEasing)
                                 )
                                 break
                             }
                             acc += span
                         }
                         lastResult = res
+                    } catch (e: Exception) {
+                        onError(e.message ?: "Spin failed")
                     } finally {
                         spinning = false
                     }

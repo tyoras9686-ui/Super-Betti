@@ -168,13 +168,17 @@ fun ManifoldIndiaApp() {
                     selectedMode = spinMode,
                     onChangeMode = { mode ->
                         spinMode = mode
-                        scope.launch { spinConfig = api.getSpinConfig(mode) }
+                        scope.launch {
+                            runCatching { spinConfig = api.getSpinConfig(mode) }
+                                .onFailure { snackbarHostState.showSnackbar(it.message ?: "Failed to load wheel") }
+                        }
                     },
                     onPlaySpin = { stake, mode ->
                         val res = api.playSpin(stake, mode)
                         user = user?.copy(balance = res.newBalance)
                         res
-                    }
+                    },
+                    onError = { msg -> snackbarHostState.showSnackbar(msg) }
                 )
                 3 -> AviatorScreen(
                     state = aviatorState,
@@ -209,7 +213,8 @@ fun ManifoldIndiaApp() {
                         val res = api.cashoutMines()
                         refreshAll()
                         res
-                    }
+                    },
+                    onError = { msg -> snackbarHostState.showSnackbar(msg) }
                 )
                 5 -> AccountScreen(
                     user = user,

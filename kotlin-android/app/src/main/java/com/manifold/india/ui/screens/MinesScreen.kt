@@ -21,6 +21,7 @@ fun MinesScreen(
     onStart: suspend (Double, Int) -> JSONObject,
     onReveal: suspend (Int) -> JSONObject,
     onCashout: suspend () -> JSONObject,
+    onError: suspend (String) -> Unit = {},
 ) {
     var stakeText by remember { mutableStateOf("50") }
     var minesText by remember { mutableStateOf("3") }
@@ -48,12 +49,14 @@ fun MinesScreen(
             Button(
                 onClick = {
                     scope.launch {
-                        val res = onStart(stakeText.toDoubleOrNull() ?: 50.0, minesText.toIntOrNull() ?: 3)
-                        active = true
-                        revealed = emptySet()
-                        mines = emptySet()
-                        mult = 1.0
-                        nextProb = res.optDouble("nextTileProb", 0.88)
+                        runCatching {
+                            val res = onStart(stakeText.toDoubleOrNull() ?: 50.0, minesText.toIntOrNull() ?: 3)
+                            active = true
+                            revealed = emptySet()
+                            mines = emptySet()
+                            mult = 1.0
+                            nextProb = res.optDouble("nextTileProb", 0.88)
+                        }.onFailure { onError(it.message ?: "Unable to start board") }
                     }
                 },
                 modifier = Modifier.weight(1f)
@@ -62,11 +65,13 @@ fun MinesScreen(
             Button(
                 onClick = {
                     scope.launch {
-                        val res = onCashout()
-                        active = false
-                        mult = res.optDouble("multiplier", mult)
-                        val mArr = res.optJSONArray("mines")
-                        if (mArr != null) mines = List(mArr.length()) { mArr.getInt(it) }.toSet()
+                        runCatching {
+                            val res = onCashout()
+                            active = false
+                            mult = res.optDouble("multiplier", mult)
+                            val mArr = res.optJSONArray("mines")
+                            if (mArr != null) mines = List(mArr.length()) { mArr.getInt(it) }.toSet()
+                        }.onFailure { onError(it.message ?: "Cashout failed") }
                     }
                 },
                 enabled = active && revealed.isNotEmpty(),
@@ -85,20 +90,22 @@ fun MinesScreen(
                         OutlinedButton(
                             onClick = {
                                 scope.launch {
-                                    val res = onReveal(idx)
-                                    val status = res.optString("status")
-                                    if (status == "BUSTED" || status == "CASHED") {
-                                        active = false
-                                        val mArr = res.optJSONArray("mines")
-                                        if (mArr != null) mines = List(mArr.length()) { mArr.getInt(it) }.toSet()
-                                        val rArr = res.optJSONArray("revealed")
-                                        if (rArr != null) revealed = List(rArr.length()) { rArr.getInt(it) }.toSet()
-                                    } else {
-                                        val rArr = res.optJSONArray("revealed")
-                                        if (rArr != null) revealed = List(rArr.length()) { rArr.getInt(it) }.toSet()
-                                        mult = res.optDouble("currentMultiplier", 1.0)
-                                        nextProb = res.optDouble("nextTileProb", 0.5)
-                                    }
+                                    runCatching {
+                                        val res = onReveal(idx)
+                                        val status = res.optString("status")
+                                        if (status == "BUSTED" || status == "CASHED") {
+                                            active = false
+                                            val mArr = res.optJSONArray("mines")
+                                            if (mArr != null) mines = List(mArr.length()) { mArr.getInt(it) }.toSet()
+                                            val rArr = res.optJSONArray("revealed")
+                                            if (rArr != null) revealed = List(rArr.length()) { rArr.getInt(it) }.toSet()
+                                        } else {
+                                            val rArr = res.optJSONArray("revealed")
+                                            if (rArr != null) revealed = List(rArr.length()) { rArr.getInt(it) }.toSet()
+                                            mult = res.optDouble("currentMultiplier", 1.0)
+                                            nextProb = res.optDouble("nextTileProb", 0.5)
+                                        }
+                                    }.onFailure { onError(it.message ?: "Reveal failed") }
                                 }
                             },
                             enabled = active && !isRev,

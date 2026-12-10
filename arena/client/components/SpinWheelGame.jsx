@@ -13,6 +13,7 @@ export function SpinWheelGame({ api, user, onUserUpdate, onToast }) {
   const [stopProfit, setStopProfit] = useState('')
   const canvasRef = useRef(null)
   const angleRef = useRef(0)
+  const sessionNetRef = useRef(0)
 
   useEffect(() => {
     api(`/api/games/spin/config?riskMode=${riskMode}`).then((c) => {
@@ -93,13 +94,19 @@ export function SpinWheelGame({ api, user, onUserUpdate, onToast }) {
     ctx.stroke()
   }
 
-  async function spinOnce(currentSessionNet) {
+  async function spinOnce() {
     if (!config) return null
+    const cleanStake = Number(stake)
+    if (!Number.isFinite(cleanStake) || cleanStake < 1) {
+      setAutoSpinsLeft(0)
+      onToast('Enter a valid stake >= 1', true)
+      return null
+    }
     setSpinning(true)
     try {
       const res = await api('/api/games/spin/play', {
         method: 'POST',
-        body: { stake: Number(stake), riskMode },
+        body: { stake: cleanStake, riskMode },
       })
       const total = config.segments.reduce((s, x) => s + x.weight, 0)
       let acc = 0
@@ -133,7 +140,8 @@ export function SpinWheelGame({ api, user, onUserUpdate, onToast }) {
         { id: res.roundId || Date.now(), multiplier: res.segment.multiplier, payout: res.payout },
         ...prev.slice(0, 15),
       ])
-      const nextNet = Math.round((currentSessionNet + res.netProfit) * 100) / 100
+      const nextNet = Math.round((sessionNetRef.current + res.netProfit) * 100) / 100
+      sessionNetRef.current = nextNet
       setSessionNet(nextNet)
       if (res.streakBonus > 0) {
         onToast(`Hot Streak! +Ṁ${res.streakBonus} bonus`)
@@ -151,13 +159,13 @@ export function SpinWheelGame({ api, user, onUserUpdate, onToast }) {
   useEffect(() => {
     if (autoSpinsLeft <= 0 || spinning) return
     const target = Number(stopProfit)
-    if (target > 0 && sessionNet >= target) {
+    if (target > 0 && sessionNetRef.current >= target) {
       setAutoSpinsLeft(0)
       onToast(`Profit target +Ṁ${target} locked!`)
       return
     }
     const id = setTimeout(async () => {
-      const out = await spinOnce(sessionNet)
+      const out = await spinOnce()
       if (out) setAutoSpinsLeft((c) => Math.max(0, c - 1))
     }, 350)
     return () => clearTimeout(id)
@@ -373,7 +381,7 @@ export function SpinWheelGame({ api, user, onUserUpdate, onToast }) {
 
           <button
             type="button"
-            onClick={() => spinOnce(sessionNet)}
+            onClick={() => spinOnce()}
             disabled={spinning}
             className="w-full rounded-xl bg-yes-600 py-3.5 text-sm font-extrabold tracking-wide text-white shadow-sm transition hover:bg-yes-500 active:scale-[0.99] disabled:opacity-50"
           >

@@ -417,6 +417,8 @@ class LocalBrowserEngine {
         b.status = 'BUSTED'
         const u = this.db.users.find((x) => x.id === b.userId)
         if (u) {
+          u.winStreak = 0
+          u.cashbackVault = Math.round(((u.cashbackVault || 0) + b.stake * 0.08) * 100) / 100
           this.db.gameRounds.unshift({
             id: b.betId,
             game_type: 'aviator',
@@ -980,9 +982,27 @@ class LocalBrowserEngine {
       this.emit('aviator:state', this.getPublicAviator())
       return { cashed: targets, user }
     }
+    if (path === '/api/games/mines/state') {
+      const g = this.minesGame
+      if (!g) return { active: null }
+      let surv = 1
+      for (let i = 0; i < g.revealed.length; i++) surv *= (25 - g.count - i) / (25 - i)
+      const mult = g.revealed.length > 0 ? Math.floor((0.97 / surv) * 100) / 100 : 1.0
+      return {
+        active: {
+          stake: g.stake,
+          minesCount: g.count,
+          revealed: g.revealed,
+          currentMultiplier: mult,
+          nextTileProb: (25 - g.count - g.revealed.length) / (25 - g.revealed.length),
+        },
+      }
+    }
     if (path === '/api/games/mines/start' && method === 'POST') {
+      if (this.minesGame) throw new Error('Finish or cash out your current Mines board first.')
       const stake = Number(body.stake || 50)
       const count = Math.max(1, Math.min(20, Number(body.minesCount || 3)))
+      if (!Number.isFinite(stake) || stake < 1) throw new Error('Stake must be at least 1 CC')
       if (user.balance < stake) throw new Error('Insufficient coins')
       user.balance -= stake
       user.totalWagered = (user.totalWagered || 0) + stake
@@ -998,6 +1018,8 @@ class LocalBrowserEngine {
       const tile = Number(body.tile)
       if (g.mines.has(tile)) {
         this.minesGame = null
+        user.winStreak = 0
+        user.cashbackVault = Math.round(((user.cashbackVault || 0) + g.stake * 0.08) * 100) / 100
         this.db.gameRounds.unshift({
           id: `mn-${Date.now()}`,
           user_id: user.id,
@@ -1014,6 +1036,26 @@ class LocalBrowserEngine {
       let surv = 1
       for (let i = 0; i < g.revealed.length; i++) surv *= (25 - g.count - i) / (25 - i)
       const mult = Math.floor((0.97 / surv) * 100) / 100
+      if (g.revealed.length >= 25 - g.count) {
+        const payout = Math.round(g.stake * mult * 100) / 100
+        user.balance += payout
+        user.totalWon = (user.totalWon || 0) + payout
+        user.lastActiveAt = Date.now()
+        const mines = Array.from(g.mines)
+        const revealed = [...g.revealed]
+        this.minesGame = null
+        this.db.gameRounds.unshift({
+          id: `mn-${Date.now()}`,
+          user_id: user.id,
+          game_type: 'mines',
+          stake: g.stake,
+          payout,
+          multiplier: mult,
+          created_at: Date.now(),
+        })
+        this.save()
+        return { status: 'CASHED', multiplier: mult, payout, mines, revealed, user }
+      }
       return {
         status: 'SAFE',
         revealed: g.revealed,
