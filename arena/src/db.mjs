@@ -41,6 +41,8 @@ export function createDatabase(dbPath = path.join(process.cwd(), 'data', 'arena.
       api_key_hash TEXT,
       total_wagered REAL NOT NULL DEFAULT 0,
       total_won REAL NOT NULL DEFAULT 0,
+      cashback_vault REAL NOT NULL DEFAULT 0,
+      win_streak INTEGER NOT NULL DEFAULT 0,
       last_refill_at INTEGER NOT NULL DEFAULT 0,
       last_active_at INTEGER NOT NULL DEFAULT 0,
       session_started_at INTEGER NOT NULL DEFAULT 0,
@@ -199,6 +201,8 @@ export function createDatabase(dbPath = path.join(process.cwd(), 'data', 'arena.
     ['biometric_cred_id', 'ALTER TABLE users ADD COLUMN biometric_cred_id TEXT'],
     ['status', "ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'"],
     ['last_active_at', 'ALTER TABLE users ADD COLUMN last_active_at INTEGER NOT NULL DEFAULT 0'],
+    ['cashback_vault', 'ALTER TABLE users ADD COLUMN cashback_vault REAL NOT NULL DEFAULT 0'],
+    ['win_streak', 'ALTER TABLE users ADD COLUMN win_streak INTEGER NOT NULL DEFAULT 0'],
   ]
   for (const [col, sql] of migrations) {
     if (!existingCols.has(col)) {

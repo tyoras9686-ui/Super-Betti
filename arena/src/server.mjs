@@ -165,6 +165,8 @@ export function createArenaApp({
       role: u.role,
       totalWagered: Math.round((u.total_wagered ?? 0) * 100) / 100,
       totalWon: Math.round((u.total_won ?? 0) * 100) / 100,
+      cashbackVault: Math.round((u.cashback_vault ?? 0) * 100) / 100,
+      winStreak: u.win_streak || 0,
       lastRefillAt: u.last_refill_at,
       lastActiveAt: u.last_active_at || u.created_at,
       sessionStartedAt: u.session_started_at,
@@ -426,6 +428,29 @@ export function createArenaApp({
     res.json({ user: formatPublicUser(updated), added: refillAmount })
   })
 
+  app.post('/api/me/cashback', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const vault = Math.round((user.cashback_vault ?? 0) * 100) / 100
+    if (vault < 5) {
+      return res.status(400).json({ error: 'Minimum 5 Ṁ Coinback required to claim.' })
+    }
+    const now = Date.now()
+    const updated = withTransaction(db, () => {
+      db.prepare('UPDATE users SET balance = balance + ?, cashback_vault = 0, last_active_at = ? WHERE id = ?').run(
+        vault,
+        now,
+        user.id
+      )
+      db.prepare(
+        `INSERT INTO txns (id, from_id, to_id, amount, category, meta_json, created_at)
+         VALUES (?, 'BANK', ?, ?, 'COINBACK_CLAIM', '{}', ?)`
+      ).run(`txn-${crypto.randomUUID().slice(0, 8)}`, user.id, vault, now)
+      return db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)
+    })
+    res.json({ user: formatPublicUser(updated), claimed: vault })
+  })
+
   // --- Prediction Markets (Cricket, Share Market, Mind Curiosity ONLY) ---
   app.get('/api/markets', (req, res) => {
     const category = req.query.category ? String(req.query.category) : null
@@ -533,6 +558,17 @@ export function createArenaApp({
     res.json(getSpinWheelConfig(riskMode, Number(cfg.spin_house_edge ?? 0.04)))
   })
 
+  app.get('/api/games/spin/history', (_req, res) => {
+    const rows = db
+      .prepare(
+        `SELECT g.id, g.stake, g.payout, g.multiplier, g.risk_mode, g.created_at, u.display_name
+         FROM game_rounds g JOIN users u ON u.id = g.user_id
+         WHERE g.game_type = 'spin' ORDER BY g.created_at DESC LIMIT 16`
+      )
+      .all()
+    res.json({ recentSpins: rows })
+  })
+
   app.post('/api/games/spin/play', (req, res) => {
     const user = requireUser(req, res)
     if (!user) return
@@ -558,9 +594,12 @@ export function createArenaApp({
       clientSeed: String(clientSeed),
       nonce,
     })
-    const payout = Math.round(cleanStake * roll.segment.multiplier * 100) / 100
+    const basePayout = Math.round(cleanStake * roll.segment.multiplier * 100) / 100
     const now = Date.now()
     const roundId = `spin-${crypto.randomUUID().slice(0, 8)}`
+    let finalPayout = basePayout
+    let streakBonus = 0
+    let cashbackEarned = 0
 
     try {
       const updatedUser = withTransaction(db, () => {
@@ -568,9 +607,26 @@ export function createArenaApp({
         if (!fresh || fresh.balance < cleanStake) {
           throw new Error(`Insufficient Curiosity Coins (balance: ${Math.floor(fresh?.balance ?? 0)} CC)`)
         }
+        const isWin = roll.segment.multiplier >= 1.0
+        const nextStreak = isWin ? (fresh.win_streak || 0) + 1 : 0
+        if (isWin && nextStreak >= 3) {
+          streakBonus = Math.round(basePayout * 0.05 * 100) / 100
+        }
+        finalPayout = Math.min(25000, Math.round((basePayout + streakBonus) * 100) / 100)
+        if (finalPayout < cleanStake) {
+          cashbackEarned = Math.round((cleanStake - finalPayout) * 0.08 * 100) / 100
+        }
+
         db.prepare(
-          'UPDATE users SET balance = balance - ? + ?, total_wagered = total_wagered + ?, total_won = total_won + ?, last_active_at = ? WHERE id = ?'
-        ).run(cleanStake, payout, cleanStake, payout, now, user.id)
+          `UPDATE users
+           SET balance = balance - ? + ?,
+               total_wagered = total_wagered + ?,
+               total_won = total_won + ?,
+               win_streak = ?,
+               cashback_vault = cashback_vault + ?,
+               last_active_at = ?
+           WHERE id = ?`
+        ).run(cleanStake, finalPayout, cleanStake, finalPayout, nextStreak, cashbackEarned, now, user.id)
 
         db.prepare(
           `INSERT INTO game_rounds (
@@ -581,14 +637,14 @@ export function createArenaApp({
           roundId,
           user.id,
           cleanStake,
-          payout,
+          finalPayout,
           roll.segment.multiplier,
           roll.config.riskMode,
           serverSeedHash,
           serverSeed,
           String(clientSeed),
           nonce,
-          JSON.stringify({ segmentIndex: roll.segment.index, label: roll.segment.label }),
+          JSON.stringify({ segmentIndex: roll.segment.index, label: roll.segment.label, streakBonus, cashbackEarned }),
           now
         )
 
@@ -597,11 +653,11 @@ export function createArenaApp({
            VALUES (?, ?, 'spin-house', ?, 'SPIN_STAKE', ?, ?)`
         ).run(`txn-${crypto.randomUUID().slice(0, 8)}`, user.id, cleanStake, JSON.stringify({ roundId }), now)
 
-        if (payout > 0) {
+        if (finalPayout > 0) {
           db.prepare(
             `INSERT INTO txns (id, from_id, to_id, amount, category, meta_json, created_at)
              VALUES (?, 'spin-house', ?, ?, 'SPIN_PAYOUT', ?, ?)`
-          ).run(`txn-${crypto.randomUUID().slice(0, 8)}`, user.id, payout, JSON.stringify({ roundId }), now)
+          ).run(`txn-${crypto.randomUUID().slice(0, 8)}`, user.id, finalPayout, JSON.stringify({ roundId }), now)
         }
 
         return db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)
@@ -613,7 +669,7 @@ export function createArenaApp({
         isBot: Boolean(user.is_bot),
         stake: cleanStake,
         multiplier: roll.segment.multiplier,
-        payout,
+        payout: finalPayout,
         riskMode: roll.config.riskMode,
         createdAt: now,
       })
@@ -622,8 +678,10 @@ export function createArenaApp({
         roundId,
         segment: roll.segment,
         stake: cleanStake,
-        payout,
-        netProfit: Math.round((payout - cleanStake) * 100) / 100,
+        payout: finalPayout,
+        streakBonus,
+        cashbackEarned,
+        netProfit: Math.round((finalPayout - cleanStake) * 100) / 100,
         user: formatPublicUser(updatedUser),
         fairness: { serverSeedHash, serverSeed, clientSeed: String(clientSeed), nonce, u: roll.u },
       })
@@ -788,8 +846,14 @@ export function createArenaApp({
     }
 
     if (game.mines.has(tile)) {
-      // Hit mine -> busted!
+      // Hit mine -> busted! Grant 8% Coinback cushion
       activeMinesGames.delete(user.id)
+      const coinback = Math.round(game.stake * 0.08 * 100) / 100
+      db.prepare('UPDATE users SET cashback_vault = cashback_vault + ?, win_streak = 0, last_active_at = ? WHERE id = ?').run(
+        coinback,
+        Date.now(),
+        user.id
+      )
       db.prepare(
         `INSERT INTO game_rounds (
           id, game_type, user_id, stake, payout, multiplier, risk_mode,

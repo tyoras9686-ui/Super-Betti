@@ -9,39 +9,51 @@ const STORAGE_KEY = 'super_betti_local_v1'
 
 const SPIN_BASE_MODES = {
   safe: {
-    label: 'Steady Mind (Low Volatility)',
-    description: 'High hit-rate (70% win/refund).',
+    label: 'Steady Compound',
+    description: '66% win rate across 10 alternating wedges with frequent 1.1x–2.0x hits.',
     segments: [
-      { id: 's1', weight: 15, baseMult: 0, color: '#334155' },
-      { id: 's2', weight: 15, baseMult: 0.5, color: '#475569' },
-      { id: 's3', weight: 25, baseMult: 1.1, color: '#0ea5e9' },
-      { id: 's4', weight: 25, baseMult: 1.3, color: '#10b981' },
-      { id: 's5', weight: 15, baseMult: 1.6, color: '#6366f1' },
-      { id: 's6', weight: 5, baseMult: 2.4, color: '#f59e0b' },
+      { id: 's1', weight: 14, baseMult: 0, color: '#1e293b' },
+      { id: 's2', weight: 18, baseMult: 1.1, color: '#0ea5e9' },
+      { id: 's3', weight: 10, baseMult: 0.6, color: '#475569' },
+      { id: 's4', weight: 18, baseMult: 1.2, color: '#10b981' },
+      { id: 's5', weight: 8, baseMult: 0, color: '#1e293b' },
+      { id: 's6', weight: 14, baseMult: 1.5, color: '#6366f1' },
+      { id: 's7', weight: 8, baseMult: 1.1, color: '#0284c7' },
+      { id: 's8', weight: 6, baseMult: 2.0, color: '#14b8a6' },
+      { id: 's9', weight: 2, baseMult: 0, color: '#334155' },
+      { id: 's10', weight: 2, baseMult: 5.4, color: '#f59e0b' },
     ],
   },
   balanced: {
-    label: 'IPL Classic (Balanced)',
-    description: 'Balanced 5x peak multiplier.',
+    label: 'Classic Studio',
+    description: '10-wedge near-miss wheel with 1.2x–3.5x runs and an 8x gold crown.',
     segments: [
-      { id: 'b1', weight: 30, baseMult: 0, color: '#334155' },
-      { id: 'b2', weight: 20, baseMult: 0.5, color: '#475569' },
-      { id: 'b3', weight: 22, baseMult: 1.2, color: '#0ea5e9' },
-      { id: 'b4', weight: 15, baseMult: 1.8, color: '#10b981' },
-      { id: 'b5', weight: 8, baseMult: 2.6, color: '#8b5cf6' },
-      { id: 'b6', weight: 5, baseMult: 5.0, color: '#f59e0b' },
+      { id: 'b1', weight: 20, baseMult: 0, color: '#1e293b' },
+      { id: 'b2', weight: 18, baseMult: 1.2, color: '#0ea5e9' },
+      { id: 'b3', weight: 12, baseMult: 0.4, color: '#475569' },
+      { id: 'b4', weight: 14, baseMult: 1.6, color: '#10b981' },
+      { id: 'b5', weight: 14, baseMult: 0, color: '#1e293b' },
+      { id: 'b6', weight: 8, baseMult: 2.2, color: '#6366f1' },
+      { id: 'b7', weight: 6, baseMult: 0.5, color: '#475569' },
+      { id: 'b8', weight: 4, baseMult: 3.5, color: '#a855f7' },
+      { id: 'b9', weight: 2, baseMult: 0, color: '#334155' },
+      { id: 'b10', weight: 2, baseMult: 8.3, color: '#f59e0b' },
     ],
   },
   high_roller: {
-    label: 'Big Coin Surge (High Volatility)',
-    description: 'Rare 20x multipliers.',
+    label: 'High Surge',
+    description: 'High-adrenaline 15x peak surrounded by near-miss 0x traps.',
     segments: [
-      { id: 'h1', weight: 52, baseMult: 0, color: '#1e293b' },
-      { id: 'h2', weight: 15, baseMult: 0.2, color: '#475569' },
-      { id: 'h3', weight: 16, baseMult: 1.5, color: '#0ea5e9' },
-      { id: 'h4', weight: 10, baseMult: 3.0, color: '#10b981' },
-      { id: 'h5', weight: 5, baseMult: 8.0, color: '#a855f7' },
-      { id: 'h6', weight: 2, baseMult: 20.0, color: '#ef4444' },
+      { id: 'h1', weight: 14, baseMult: 0, color: '#1e293b' },
+      { id: 'h2', weight: 14, baseMult: 1.5, color: '#0ea5e9' },
+      { id: 'h3', weight: 18, baseMult: 0, color: '#0f172a' },
+      { id: 'h4', weight: 10, baseMult: 2.5, color: '#10b981' },
+      { id: 'h5', weight: 10, baseMult: 0.3, color: '#475569' },
+      { id: 'h6', weight: 12, baseMult: 0, color: '#1e293b' },
+      { id: 'h7', weight: 12, baseMult: 0, color: '#0f172a' },
+      { id: 'h8', weight: 5, baseMult: 4.0, color: '#8b5cf6' },
+      { id: 'h9', weight: 3, baseMult: 0, color: '#334155' },
+      { id: 'h10', weight: 2, baseMult: 15.5, color: '#ef4444' },
     ],
   },
 }
@@ -540,6 +552,14 @@ class LocalBrowserEngine {
       this.save()
       return { user, added: 1000 }
     }
+    if (path === '/api/me/cashback' && method === 'POST') {
+      const vault = Math.round((user.cashbackVault || 0) * 100) / 100
+      if (vault < 5) throw new Error('Minimum 5 Ṁ Coinback required to claim.')
+      user.balance += vault
+      user.cashbackVault = 0
+      this.save()
+      return { user, claimed: vault }
+    }
     if (path === '/api/auth/quick-id' && method === 'POST') {
       const cleanId = String(body.playerId || '')
         .trim()
@@ -845,8 +865,14 @@ class LocalBrowserEngine {
       const u = new URL('http://x' + path)
       return getSpinConfig(u.searchParams.get('riskMode') || 'balanced', Number(this.db.config.spin_house_edge))
     }
+    if (path === '/api/games/spin/history') {
+      return {
+        recentSpins: this.db.gameRounds.filter((g) => g.game_type === 'spin').slice(0, 16),
+      }
+    }
     if (path === '/api/games/spin/play' && method === 'POST') {
       const stake = Number(body.stake)
+      if (!Number.isFinite(stake) || stake < 1) throw new Error('Invalid stake')
       if (user.balance < stake) throw new Error('Insufficient Curiosity Coins')
       const cfg = getSpinConfig(body.riskMode || 'balanced', Number(this.db.config.spin_house_edge))
       const r = Math.random() * cfg.segments.reduce((s, x) => s + x.weight, 0)
@@ -859,7 +885,13 @@ class LocalBrowserEngine {
           break
         }
       }
-      const payout = Math.round(stake * seg.multiplier * 100) / 100
+      const basePayout = Math.round(stake * seg.multiplier * 100) / 100
+      const isWin = seg.multiplier >= 1.0
+      user.winStreak = isWin ? (user.winStreak || 0) + 1 : 0
+      const streakBonus = isWin && user.winStreak >= 3 ? Math.round(basePayout * 0.05 * 100) / 100 : 0
+      const payout = Math.min(25000, Math.round((basePayout + streakBonus) * 100) / 100)
+      const cashbackEarned = payout < stake ? Math.round((stake - payout) * 0.08 * 100) / 100 : 0
+      user.cashbackVault = Math.round(((user.cashbackVault || 0) + cashbackEarned) * 100) / 100
       user.balance = user.balance - stake + payout
       user.totalWagered = (user.totalWagered || 0) + stake
       user.totalWon = (user.totalWon || 0) + payout
@@ -867,6 +899,7 @@ class LocalBrowserEngine {
       this.db.gameRounds.unshift({
         id: `sp-${Date.now()}`,
         user_id: user.id,
+        display_name: user.displayName,
         game_type: 'spin',
         stake,
         payout,
@@ -874,7 +907,7 @@ class LocalBrowserEngine {
         created_at: Date.now(),
       })
       this.save()
-      return { segment: seg, stake, payout, netProfit: payout - stake, user }
+      return { segment: seg, stake, payout, streakBonus, cashbackEarned, netProfit: payout - stake, user }
     }
     if (path === '/api/strategy/simulate') {
       const sim = (pct) => {

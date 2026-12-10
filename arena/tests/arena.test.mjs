@@ -392,6 +392,35 @@ test('End-to-end HTTP API: Cricket, No-Politics guard, Spin, Aviator, Mines, Bot
     assert.equal(spawn.status, 201)
     assert.ok(spawn.data.market.slug.includes('winner'))
     assert.ok(spawn.data.market.bookie.layNo >= 1.03)
+
+    // 13. Spin 10-wedge wheel, 8% Coinback Vault accumulation & claim
+    const spinCfg = await req('/api/games/spin/config?riskMode=balanced')
+    assert.equal(spinCfg.status, 200)
+    assert.equal(spinCfg.data.segments.length, 10)
+
+    const spinHist = await req('/api/games/spin/history')
+    assert.equal(spinHist.status, 200)
+    assert.ok(Array.isArray(spinHist.data.recentSpins))
+
+    for (let s = 0; s < 5; s++) {
+      await req('/api/games/spin/play', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${bioLogin.data.token}` },
+        body: { stake: 150, riskMode: 'high_roller' },
+      })
+    }
+    const meAfterSpins = await req('/api/me', {
+      headers: { Authorization: `Bearer ${bioLogin.data.token}` },
+    })
+    assert.ok(typeof meAfterSpins.data.user.cashbackVault === 'number')
+    if (meAfterSpins.data.user.cashbackVault >= 5) {
+      const claim = await req('/api/me/cashback', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${bioLogin.data.token}` },
+      })
+      assert.equal(claim.status, 200)
+      assert.equal(claim.data.user.cashbackVault, 0)
+    }
   } finally {
     await srv.close()
   }

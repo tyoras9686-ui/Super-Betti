@@ -298,6 +298,11 @@ export class AviatorEngine {
       if (bet.status === 'ACTIVE') {
         bet.status = 'BUSTED'
         bet.payout = 0
+        const coinback = Math.round(bet.stake * 0.08 * 100) / 100
+        this.db.prepare('UPDATE users SET cashback_vault = cashback_vault + ?, win_streak = 0 WHERE id = ?').run(
+          coinback,
+          bet.userId
+        )
         this.db
           .prepare(
             `INSERT INTO game_rounds (

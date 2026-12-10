@@ -48,27 +48,27 @@ export function SportsMatchCard({ match, market, onSimBall, onOpenBet }) {
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span className="h-6 w-1.5 shrink-0 rounded-full bg-[#1a7a9a]" />
           <div className="min-w-0">
-            <div className="truncate text-sm font-semibold text-ink-900">{match.team_a}</div>
-            <div className="font-mono text-xs font-bold text-ink-600">
+            <div className="truncate text-xs sm:text-sm font-semibold text-ink-900">{match.team_a}</div>
+            <div className="font-mono text-[11px] sm:text-xs font-bold text-ink-600">
               {match.score_a}/{match.wickets_a} ({fmtOvers(match.balls_a)})
             </div>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <span className="font-mono text-xs font-bold text-ink-500">{pctA}%</span>
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          <span className="font-mono text-[11px] font-bold text-ink-500">{pctA}%</span>
           <button
             onClick={() => market && !market.isResolved && onOpenBet(market, 'YES')}
-            className="min-w-[54px] rounded-md bg-sky-500/15 px-2 py-1.5 text-center font-mono text-xs font-bold text-sky-600 transition hover:bg-sky-500 hover:text-white dark:text-sky-400"
+            className="min-w-[46px] sm:min-w-[54px] rounded-md bg-sky-500/15 px-1.5 sm:px-2 py-1 text-center font-mono text-[11px] sm:text-xs font-bold text-sky-600 transition hover:bg-sky-500 hover:text-white dark:text-sky-400"
           >
             {backA}x
-            <div className="text-[9px] font-medium opacity-75">BACK</div>
+            <div className="text-[8px] sm:text-[9px] font-medium opacity-75">BACK</div>
           </button>
           <button
             onClick={() => market && !market.isResolved && onOpenBet(market, 'NO')}
-            className="min-w-[54px] rounded-md bg-rose-500/15 px-2 py-1.5 text-center font-mono text-xs font-bold text-rose-600 transition hover:bg-rose-500 hover:text-white dark:text-rose-400"
+            className="min-w-[46px] sm:min-w-[54px] rounded-md bg-rose-500/15 px-1.5 sm:px-2 py-1 text-center font-mono text-[11px] sm:text-xs font-bold text-rose-600 transition hover:bg-rose-500 hover:text-white dark:text-rose-400"
           >
             {layA}x
-            <div className="text-[9px] font-medium opacity-75">LAY</div>
+            <div className="text-[8px] sm:text-[9px] font-medium opacity-75">LAY</div>
           </button>
         </div>
       </div>
@@ -78,27 +78,27 @@ export function SportsMatchCard({ match, market, onSimBall, onOpenBet }) {
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span className="h-6 w-1.5 shrink-0 rounded-full bg-[#8b3a52]" />
           <div className="min-w-0">
-            <div className="truncate text-sm font-semibold text-ink-900">{match.team_b}</div>
-            <div className="font-mono text-xs font-bold text-ink-600">
+            <div className="truncate text-xs sm:text-sm font-semibold text-ink-900">{match.team_b}</div>
+            <div className="font-mono text-[11px] sm:text-xs font-bold text-ink-600">
               {match.score_b}/{match.wickets_b} ({fmtOvers(match.balls_b)})
             </div>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <span className="font-mono text-xs font-bold text-ink-500">{pctB}%</span>
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          <span className="font-mono text-[11px] font-bold text-ink-500">{pctB}%</span>
           <button
             onClick={() => market && !market.isResolved && onOpenBet(market, 'NO')}
-            className="min-w-[54px] rounded-md bg-sky-500/15 px-2 py-1.5 text-center font-mono text-xs font-bold text-sky-600 transition hover:bg-sky-500 hover:text-white dark:text-sky-400"
+            className="min-w-[46px] sm:min-w-[54px] rounded-md bg-sky-500/15 px-1.5 sm:px-2 py-1 text-center font-mono text-[11px] sm:text-xs font-bold text-sky-600 transition hover:bg-sky-500 hover:text-white dark:text-sky-400"
           >
             {backB}x
-            <div className="text-[9px] font-medium opacity-75">BACK</div>
+            <div className="text-[8px] sm:text-[9px] font-medium opacity-75">BACK</div>
           </button>
           <button
             onClick={() => market && !market.isResolved && onOpenBet(market, 'YES')}
-            className="min-w-[54px] rounded-md bg-rose-500/15 px-2 py-1.5 text-center font-mono text-xs font-bold text-rose-600 transition hover:bg-rose-500 hover:text-white dark:text-rose-400"
+            className="min-w-[46px] sm:min-w-[54px] rounded-md bg-rose-500/15 px-1.5 sm:px-2 py-1 text-center font-mono text-[11px] sm:text-xs font-bold text-rose-600 transition hover:bg-rose-500 hover:text-white dark:text-rose-400"
           >
             {layB}x
-            <div className="text-[9px] font-medium opacity-75">LAY</div>
+            <div className="text-[8px] sm:text-[9px] font-medium opacity-75">LAY</div>
           </button>
         </div>
       </div>

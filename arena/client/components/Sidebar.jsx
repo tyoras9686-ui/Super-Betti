@@ -5,6 +5,7 @@ import {
   Globe,
   Grid3X3,
   Home,
+  Menu,
   Moon,
   Plane,
   PlusCircle,
@@ -184,24 +185,26 @@ export function Sidebar({
   )
 }
 
-export function MobileBottomBar({ activeTab, setActiveTab, lang }) {
+export function MobileBottomBar({ activeTab, setActiveTab, lang, menuOpen, onToggleMenu }) {
   const mobileItems = [
     { id: 'home', key: 'home', icon: Home },
     { id: 'cricket', key: 'cricket', icon: Flame },
     { id: 'spin', key: 'spin', icon: Disc },
     { id: 'aviator', key: 'aviator', icon: Plane },
-    { id: 'together', key: 'together', icon: Users },
   ]
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-30 flex border-t border-ink-200 bg-canvas-0 px-1 py-1 lg:hidden">
+    <nav className="fixed bottom-0 left-0 right-0 z-30 flex border-t border-ink-200 bg-canvas-0/95 px-1 py-1.5 backdrop-blur-sm lg:hidden">
       {mobileItems.map((item) => {
         const Icon = item.icon
-        const active = activeTab === item.id
+        const active = !menuOpen && activeTab === item.id
         return (
           <button
             key={item.id}
-            onClick={() => setActiveTab(item.id)}
-            className={`flex flex-1 flex-col items-center py-1 text-[11px] font-medium ${
+            onClick={() => {
+              if (menuOpen) onToggleMenu(false)
+              setActiveTab(item.id)
+            }}
+            className={`flex flex-1 flex-col items-center py-0.5 text-[11px] font-semibold ${
               active ? 'text-primary-600' : 'text-ink-500'
             }`}
           >
@@ -210,6 +213,17 @@ export function MobileBottomBar({ activeTab, setActiveTab, lang }) {
           </button>
         )
       })}
+      <button
+        onClick={() => onToggleMenu(!menuOpen)}
+        className={`flex flex-1 flex-col items-center py-0.5 text-[11px] font-semibold ${
+          menuOpen || ['mines', 'sharemarket', 'together', 'leaderboard', 'admin', 'console'].includes(activeTab)
+            ? 'text-primary-600'
+            : 'text-ink-500'
+        }`}
+      >
+        <Menu className="mb-0.5 h-5 w-5" />
+        <span>More</span>
+      </button>
     </nav>
   )
 }

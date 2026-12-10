@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Download, Shield, X } from 'lucide-react'
+import { Download, Grid3X3, Moon, PlusCircle, Shield, SlidersHorizontal, Sun, TrendingUp, Trophy, UserCircle2, Users, X } from 'lucide-react'
 import { APK_DOWNLOAD_URL, callApi, subscribeLiveUpdates } from './apiClient'
 import { AccountModal } from './components/AccountModal'
 import { AdminDashboard } from './components/AdminDashboard'
@@ -33,6 +33,7 @@ export function App() {
   const [betModal, setBetModal] = useState(null)
   const [accountOpen, setAccountOpen] = useState(isAdminUrl && !localStorage.getItem('sb_token'))
   const [createOpen, setCreateOpen] = useState(false)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [newMkt, setNewMkt] = useState({ category: 'cricket', question: '', description: '', prob: 50 })
   const [toastMsg, setToastMsg] = useState(null)
 
@@ -190,76 +191,37 @@ export function App() {
   const shareMarkets = markets.filter((m) => m.category !== 'cricket')
 
   return (
-    <div className="min-h-screen bg-canvas-50 text-ink-1000 pb-16 lg:pb-0">
-      {/* Mobile Header */}
-      <div className="flex items-center justify-between border-b border-ink-200 bg-canvas-0 px-4 py-2.5 lg:hidden">
-        <div className="flex items-center gap-2">
-          <ManifoldCraneLogo className="h-7 w-7 stroke-primary-600 dark:stroke-white" />
-          <span className="text-lg font-bold tracking-wider text-primary-600 dark:text-white">SUPER BETTI</span>
-        </div>
-        <div className="flex items-center gap-1.5">
+    <div className="min-h-screen overflow-x-hidden bg-canvas-50 text-ink-1000 pb-20 lg:pb-0">
+      {/* Clean Sticky Mobile Header */}
+      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-ink-200 bg-canvas-0/95 px-3 py-2.5 backdrop-blur-sm lg:hidden">
+        <button onClick={() => setActiveTab('home')} className="flex items-center gap-2 min-w-0">
+          <ManifoldCraneLogo className="h-7 w-7 shrink-0 stroke-primary-600 dark:stroke-white" />
+          <span className="truncate text-base font-extrabold tracking-wide text-primary-600 dark:text-white">
+            SUPER BETTI
+          </span>
+        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
           <a
             href={APK_DOWNLOAD_URL}
             download="superbetti.apk"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 rounded-full border border-yes-600/30 bg-yes-500/10 px-2.5 py-1 text-xs font-bold text-yes-600"
+            className="inline-flex items-center gap-1 rounded-full border border-yes-600/30 bg-yes-500/10 px-2.5 py-1 text-[11px] font-bold text-yes-600"
           >
             <Download className="h-3.5 w-3.5" />
             APK
           </a>
-          <select
-            value={lang}
-            onChange={(e) => handleChangeLang(e.target.value)}
-            className="rounded border border-ink-200 bg-canvas-50 px-1.5 py-1 text-xs font-semibold text-ink-900"
-          >
-            {LANGUAGES.map((l) => (
-              <option key={l.code} value={l.code}>
-                {l.code.toUpperCase()}
-              </option>
-            ))}
-          </select>
           {user && (
             <button
               onClick={() => setAccountOpen(true)}
-              className="rounded-full bg-yes-500/15 px-3 py-1 text-xs font-bold text-yes-600"
+              className="inline-flex items-center gap-1 rounded-full bg-primary-600/10 px-2.5 py-1 text-xs font-bold text-primary-600"
             >
-              Ṁ {Math.floor(user.balance).toLocaleString('en-IN')}
+              <UserCircle2 className="h-3.5 w-3.5" />
+              Ṁ{Math.floor(user.balance).toLocaleString('en-IN')}
             </button>
           )}
         </div>
-      </div>
-
-      {/* Responsive Mobile & Tablet Horizontal Pills */}
-      <div className="flex gap-1.5 overflow-x-auto border-b border-ink-100 bg-canvas-0 px-3 py-2 lg:hidden">
-        {[
-          ['home', t(lang, 'home')],
-          ['cricket', t(lang, 'cricket')],
-          ['sharemarket', t(lang, 'sharemarket')],
-          ['spin', t(lang, 'spin')],
-          ['aviator', t(lang, 'aviator')],
-          ['mines', t(lang, 'mines')],
-          ['together', t(lang, 'together')],
-          ['leaderboard', t(lang, 'leaderboard')],
-          ...(user?.role === 'admin' ? [['admin', t(lang, 'adminDashboard')]] : []),
-        ].map(([id, label]) => (
-          <button
-            key={id}
-            onClick={() => setActiveTab(id)}
-            className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition ${
-              activeTab === id ? 'bg-primary-600 text-white' : 'bg-ink-100 text-ink-700'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-        <button
-          onClick={() => setCreateOpen(true)}
-          className="shrink-0 rounded-full bg-yes-600 px-3 py-1 text-xs font-semibold text-white"
-        >
-          + {t(lang, 'createMarket')}
-        </button>
-      </div>
+      </header>
 
       <div className="mx-auto max-w-[1440px] lg:grid lg:grid-cols-12 lg:gap-4 lg:px-4">
         <Sidebar
@@ -276,7 +238,7 @@ export function App() {
         />
 
         {/* Main Column */}
-        <main className="col-span-7 py-4 px-3 lg:px-2">
+        <main className="col-span-7 min-w-0 py-3 px-3 sm:py-4 lg:px-2">
           {activeTab === 'home' && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
@@ -368,7 +330,7 @@ export function App() {
           )}
 
           {activeTab === 'spin' && (
-            <SpinWheelGame api={api} onUserUpdate={setUser} onToast={toast} />
+            <SpinWheelGame api={api} user={user} onUserUpdate={setUser} onToast={toast} />
           )}
 
           {activeTab === 'aviator' && (
@@ -545,7 +507,89 @@ export function App() {
         </aside>
       </div>
 
-      <MobileBottomBar activeTab={activeTab} setActiveTab={setActiveTab} lang={lang} />
+      <MobileBottomBar
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        lang={lang}
+        menuOpen={mobileMenuOpen}
+        onToggleMenu={setMobileMenuOpen}
+      />
+
+      {/* Mobile More Menu Sheet */}
+      {mobileMenuOpen && (
+        <div
+          onClick={() => setMobileMenuOpen(false)}
+          className="fixed inset-0 z-40 flex items-end bg-black/50 backdrop-blur-xs lg:hidden"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full rounded-t-2xl border-t border-ink-200 bg-canvas-0 p-4 pb-20 space-y-3 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold text-ink-900">All Games &amp; Tools</span>
+              <button onClick={() => setMobileMenuOpen(false)} className="rounded-lg p-1 text-ink-500">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+              {[
+                ['mines', t(lang, 'mines'), Grid3X3],
+                ['sharemarket', t(lang, 'sharemarket'), TrendingUp],
+                ['together', t(lang, 'together'), Users],
+                ['leaderboard', t(lang, 'leaderboard'), Trophy],
+                ['console', t(lang, 'console'), SlidersHorizontal],
+                ...(user?.role === 'admin' ? [['admin', t(lang, 'adminDashboard'), Shield]] : []),
+              ].map(([id, label, Icon]) => (
+                <button
+                  key={id}
+                  onClick={() => {
+                    setActiveTab(id)
+                    setMobileMenuOpen(false)
+                  }}
+                  className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left ${
+                    activeTab === id
+                      ? 'border-primary-600 bg-primary-600/10 text-primary-600'
+                      : 'border-ink-200 bg-canvas-50 text-ink-800'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{label}</span>
+                </button>
+              ))}
+              <button
+                onClick={() => {
+                  setMobileMenuOpen(false)
+                  setCreateOpen(true)
+                }}
+                className="flex items-center gap-2 rounded-xl border border-yes-500/40 bg-yes-500/10 px-3 py-2.5 text-yes-600"
+              >
+                <PlusCircle className="h-4 w-4 shrink-0" />
+                <span className="truncate">{t(lang, 'createMarket')}</span>
+              </button>
+              <button
+                onClick={() => setDark((d) => !d)}
+                className="flex items-center gap-2 rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2.5 text-ink-800"
+              >
+                {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                <span>{dark ? 'Light Mode' : 'Dark Mode'}</span>
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto pt-1">
+              {LANGUAGES.map((l) => (
+                <button
+                  key={l.code}
+                  onClick={() => handleChangeLang(l.code)}
+                  className={`shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-bold ${
+                    lang === l.code ? 'bg-primary-600 text-white' : 'bg-ink-100 text-ink-700'
+                  }`}
+                >
+                  {l.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       <AccountModal
         open={accountOpen}
