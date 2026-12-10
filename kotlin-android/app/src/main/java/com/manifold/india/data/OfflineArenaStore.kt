@@ -893,12 +893,16 @@ class OfflineArenaStore(context: Context) {
         val mkts = getMarkets(null)
         val matches = getMatches()
         val rms = getRooms()
+        var roundsSum = 0
+        for (i in 0 until uArr.length()) {
+            roundsSum += uArr.getJSONObject(i).optInt("roundsCount", 0)
+        }
         val sum = AdminSummary(
             humanUsers = rows.size,
             biometricUsers = rows.count { it.biometricEnabled },
             liveMatches = matches.count { it.status == "LIVE" },
             openMarkets = mkts.count { !it.isResolved },
-            totalRounds = rows.sumOf { 1 },
+            totalRounds = roundsSum,
             totalVolume = rows.sumOf { it.balance },
         )
         return AdminDashboardData(sum, rows, rms, mkts)
