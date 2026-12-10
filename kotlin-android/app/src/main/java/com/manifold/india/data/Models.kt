@@ -6,7 +6,33 @@ data class UserProfile(
     val displayName: String,
     val balance: Double,
     val role: String,
+    val status: String = "active",
     val biometricEnabled: Boolean = false,
+    val cashbackVault: Double = 0.0,
+    val winStreak: Int = 0,
+    val totalWagered: Double = 0.0,
+    val totalWon: Double = 0.0,
+)
+
+data class AdminUserRow(
+    val id: String,
+    val username: String,
+    val displayName: String,
+    val role: String,
+    val status: String,
+    val balance: Double,
+    val netPnl: Double,
+    val winRatePct: Double,
+    val riskTier: String,
+    val favoriteGame: String,
+    val biometricEnabled: Boolean,
+)
+
+data class AdminDashboardData(
+    val summary: AdminSummary,
+    val users: List<AdminUserRow>,
+    val rooms: List<RoomItem>,
+    val markets: List<MarketItem>,
 )
 
 data class AdminSummary(
@@ -41,11 +67,26 @@ data class CricketMatch(
     val recentBalls: List<String> = emptyList(),
 )
 
+data class RoomPlayRow(
+    val id: String,
+    val userId: String,
+    val displayName: String,
+    val pick: String,
+    val stake: Double,
+    val multiplier: Double,
+    val payout: Double,
+)
+
 data class RoomItem(
     val code: String,
     val title: String,
     val hostUserId: String,
-    val members: List<String>,
+    val gameType: String = "cricket",
+    val entryStake: Double = 50.0,
+    val maxPlayers: Int = 25,
+    val status: String = "open",
+    val members: List<String> = emptyList(),
+    val plays: List<RoomPlayRow> = emptyList(),
 )
 
 data class MarketItem(

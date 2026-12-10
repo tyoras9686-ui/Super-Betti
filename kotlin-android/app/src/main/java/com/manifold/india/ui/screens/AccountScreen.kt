@@ -13,12 +13,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.manifold.india.data.AdminSummary
-import com.manifold.india.data.RoomItem
 import com.manifold.india.data.UserProfile
 import com.manifold.india.i18n.SUPPORTED_LANGUAGES
 import com.manifold.india.i18n.tr
 import com.manifold.india.ui.theme.ManifoldCoralNo
+import com.manifold.india.ui.theme.ManifoldIndigo
 import com.manifold.india.ui.theme.ManifoldTealYes
 import kotlinx.coroutines.launch
 
@@ -27,8 +26,8 @@ fun AccountScreen(
     user: UserProfile?,
     lang: String,
     hasToken: Boolean,
-    rooms: List<RoomItem>,
-    adminSummary: AdminSummary?,
+    serverUrl: String,
+    isOffline: Boolean,
     onChangeLang: (String) -> Unit,
     onQuickId: suspend (String, String) -> Unit,
     onLogin: suspend (String, String) -> Unit,
@@ -36,9 +35,9 @@ fun AccountScreen(
     onEnableBiometric: suspend () -> Unit,
     onRegister: suspend (String, String, String, String, Boolean) -> Unit,
     onSaveProfile: suspend (String, String) -> Unit,
-    onCreateRoom: suspend (String) -> Unit,
-    onJoinRoom: suspend (String) -> Unit,
-    onRefreshAdmin: suspend () -> Unit,
+    onClaimCashback: suspend () -> Unit,
+    onOpenAdmin: () -> Unit,
+    onSaveServerUrl: (String) -> Unit,
     onLogout: () -> Unit,
 ) {
     var mode by remember(hasToken) { mutableStateOf(if (hasToken) "profile" else "login") }
@@ -50,8 +49,7 @@ fun AccountScreen(
     var bioLockSignup by remember { mutableStateOf(true) }
     var displayName by remember(user?.displayName) { mutableStateOf(user?.displayName ?: "") }
     var email by remember { mutableStateOf("") }
-    var roomTitle by remember { mutableStateOf("") }
-    var joinCode by remember { mutableStateOf("") }
+    var urlInput by remember(serverUrl) { mutableStateOf(serverUrl) }
     val scope = rememberCoroutineScope()
 
     Column(
@@ -62,31 +60,46 @@ fun AccountScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         user?.let { u ->
-            Card(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text(u.displayName, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        Text("ID: ${u.id}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text(u.displayName, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text("ID: ${u.id} • ${if (isOffline) "Standalone Mode" else "Live Server"}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text("Ṁ${u.balance.toInt()}", color = ManifoldTealYes, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                     }
-                    Text("Ṁ${u.balance.toInt()}", color = ManifoldTealYes, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("8% Coinback Vault: Ṁ${"%.1f".format(u.cashbackVault)} • Streak ${u.winStreak}", fontSize = 12.sp, color = ManifoldIndigo, fontWeight = FontWeight.SemiBold)
+                        if (u.cashbackVault >= 5.0) {
+                            Button(
+                                onClick = { scope.launch { onClaimCashback() } },
+                                colors = ButtonDefaults.buttonColors(containerColor = ManifoldTealYes),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                            ) { Text("Claim", fontSize = 12.sp) }
+                        }
+                    }
+                    if (u.role == "admin") {
+                        Button(
+                            onClick = onOpenAdmin,
+                            colors = ButtonDefaults.buttonColors(containerColor = ManifoldIndigo),
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Open Admin Panel (Rooms & Users)") }
+                    }
                 }
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
-                "id" to "ID Only",
-                "rooms" to "Rooms",
-                "profile" to "Profile",
                 "login" to tr(lang, "signIn"),
+                "id" to "Quick ID",
+                "profile" to "Profile",
             ).forEach { (id, label) ->
                 FilterChip(
                     selected = mode == id,
                     onClick = { mode = id },
-                    label = { Text(label, fontSize = 11.sp) }
+                    label = { Text(label, fontSize = 12.sp) }
                 )
             }
         }
@@ -116,47 +129,6 @@ fun AccountScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = ManifoldTealYes),
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Play with This ID (+Ṁ2,500)") }
-            }
-
-            "rooms" -> {
-                Text("Play Together Rooms", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = roomTitle,
-                        onValueChange = { roomTitle = it },
-                        label = { Text("Room Name") },
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(onClick = { scope.launch { onCreateRoom(roomTitle); roomTitle = "" } }) {
-                        Text("Create")
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = joinCode,
-                        onValueChange = { joinCode = it },
-                        label = { Text("Code (IPL-7070)") },
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(
-                        onClick = { scope.launch { onJoinRoom(joinCode); joinCode = "" } },
-                        colors = ButtonDefaults.buttonColors(containerColor = ManifoldTealYes)
-                    ) { Text("Join") }
-                }
-                rooms.forEach { r ->
-                    Card(shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("${r.title} (${r.code})", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                Text(r.members.joinToString(", "), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            TextButton(onClick = { scope.launch { onJoinRoom(r.code) } }) { Text("Join") }
-                        }
-                    }
-                }
             }
 
             "profile" -> {
@@ -191,20 +163,16 @@ fun AccountScreen(
                     ) { Text("Enable Fingerprint Unlock") }
                 }
 
-                if (user?.role == "admin") {
-                    Card(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Admin Live Overview", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                TextButton(onClick = { scope.launch { onRefreshAdmin() } }) { Text("Refresh") }
-                            }
-                            adminSummary?.let { s ->
-                                Text("Players: ${s.humanUsers} • Fingerprint: ${s.biometricUsers}", fontSize = 12.sp)
-                                Text("Live Cricket: ${s.liveMatches} • Open Markets: ${s.openMarkets}", fontSize = 12.sp)
-                                Text("Total Rounds: ${s.totalRounds} • Volume: Ṁ${s.totalVolume.toInt()}", fontSize = 12.sp)
-                            }
-                        }
-                    }
+                HorizontalDivider()
+                Text("Custom Backend Server URL (Optional)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = urlInput,
+                        onValueChange = { urlInput = it },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(onClick = { onSaveServerUrl(urlInput) }) { Text("Connect") }
                 }
 
                 if (hasToken) {

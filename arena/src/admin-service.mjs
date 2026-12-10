@@ -88,7 +88,12 @@ export function getAdminDashboard(db, getConfig, listMarketsFn, listCricketFn) {
     title: r.title,
     hostUserId: r.host_user_id,
     category: r.category,
+    gameType: r.game_type || r.category || 'cricket',
+    entryStake: r.entry_stake ?? 50,
+    maxPlayers: r.max_players ?? 20,
+    status: r.status || 'open',
     members: JSON.parse(r.members_json || '[]'),
+    plays: JSON.parse(r.plays_json || '[]'),
     createdAt: r.created_at,
   }))
 

@@ -71,7 +71,12 @@ export function createDatabase(dbPath = path.join(process.cwd(), 'data', 'arena.
       title TEXT NOT NULL,
       host_user_id TEXT NOT NULL,
       category TEXT NOT NULL DEFAULT 'cricket',
+      game_type TEXT NOT NULL DEFAULT 'cricket',
+      entry_stake REAL NOT NULL DEFAULT 50,
+      max_players INTEGER NOT NULL DEFAULT 20,
+      status TEXT NOT NULL DEFAULT 'open',
       members_json TEXT NOT NULL DEFAULT '[]',
+      plays_json TEXT NOT NULL DEFAULT '[]',
       created_at INTEGER NOT NULL
     );
 
@@ -215,6 +220,18 @@ export function createDatabase(dbPath = path.join(process.cwd(), 'data', 'arena.
     db.exec("ALTER TABLE cricket_matches ADD COLUMN recent_balls_json TEXT NOT NULL DEFAULT '[\"1\",\"4\",\"•\",\"6\",\"2\",\"1\"]'")
   }
 
+  const roomCols = new Set(db.prepare('PRAGMA table_info(rooms)').all().map((r) => r.name))
+  const roomMigrations = [
+    ['game_type', "ALTER TABLE rooms ADD COLUMN game_type TEXT NOT NULL DEFAULT 'cricket'"],
+    ['entry_stake', 'ALTER TABLE rooms ADD COLUMN entry_stake REAL NOT NULL DEFAULT 50'],
+    ['max_players', 'ALTER TABLE rooms ADD COLUMN max_players INTEGER NOT NULL DEFAULT 20'],
+    ['status', "ALTER TABLE rooms ADD COLUMN status TEXT NOT NULL DEFAULT 'open'"],
+    ['plays_json', "ALTER TABLE rooms ADD COLUMN plays_json TEXT NOT NULL DEFAULT '[]'"],
+  ]
+  for (const [col, sql] of roomMigrations) {
+    if (!roomCols.has(col)) db.exec(sql)
+  }
+
   return db
 }
 
@@ -246,6 +263,21 @@ export function ensureAdminAccount(db) {
       hashPassword(adminPass),
       existing.id
     )
+  }
+
+  const roomCount = db.prepare('SELECT COUNT(*) as cnt FROM rooms').get().cnt
+  if (roomCount === 0) {
+    const insRoom = db.prepare(`
+      INSERT INTO rooms (code, title, host_user_id, category, game_type, entry_stake, max_players, status, members_json, plays_json, created_at)
+      VALUES (?, ?, 'superadmin', ?, ?, ?, ?, 'open', ?, '[]', ?)
+    `)
+    const starterMembers = JSON.stringify([
+      { id: 'superadmin', username: 'superadmin', displayName: 'Super Admin' },
+      { id: 'p-rohan', username: 'rohan_mehta', displayName: 'Rohan Mehta' },
+    ])
+    insRoom.run('SB-IPL1', 'IPL MI vs CSK Watch Room', 'cricket', 'cricket', 50, 30, starterMembers, now)
+    insRoom.run('SB-SPIN', 'Spin & Win VIP Lounge', 'spin', 'spin', 50, 25, starterMembers, now - 60000)
+    insRoom.run('SB-AV88', 'Aviator Squad Flight', 'aviator', 'aviator', 100, 25, starterMembers, now - 120000)
   }
 }
 

@@ -15,6 +15,48 @@ export function AdminDashboard({
   const [userFilter, setUserFilter] = useState('all')
   const [selectedUser, setSelectedUser] = useState(null)
   const [deltaInput, setDeltaInput] = useState('500')
+  const [newRoom, setNewRoom] = useState({
+    title: '',
+    code: '',
+    gameType: 'cricket',
+    entryStake: '50',
+    maxPlayers: '25',
+  })
+
+  async function createAdminRoom(e) {
+    e.preventDefault()
+    try {
+      const res = await api('/api/rooms', {
+        method: 'POST',
+        body: {
+          title: newRoom.title || 'Admin VIP Room',
+          code: newRoom.code || undefined,
+          gameType: newRoom.gameType,
+          entryStake: Number(newRoom.entryStake) || 50,
+          maxPlayers: Number(newRoom.maxPlayers) || 25,
+          status: 'open',
+        },
+      })
+      setNewRoom({ title: '', code: '', gameType: 'cricket', entryStake: '50', maxPlayers: '25' })
+      onToast(`Created room ${res.room.code}`)
+      await loadDashboard()
+    } catch (err) {
+      onToast(err.message, true)
+    }
+  }
+
+  async function updateRoomStatus(code, status) {
+    try {
+      await api(`/api/admin/rooms/${encodeURIComponent(code)}`, {
+        method: 'PATCH',
+        body: { status },
+      })
+      onToast(`Room ${code} set to ${status}`)
+      await loadDashboard()
+    } catch (err) {
+      onToast(err.message, true)
+    }
+  }
 
   async function loadDashboard() {
     try {
@@ -406,30 +448,109 @@ export function AdminDashboard({
         </div>
       )}
 
-      {/* ROOMS */}
+      {/* ROOMS MANAGER */}
       {subTab === 'rooms' && (
-        <div className="rounded-xl border border-ink-200 bg-canvas-0 p-4">
-          <h3 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-ink-900">
-            <Users className="h-4 w-4 text-primary-600" /> Play Together Rooms ({rooms.length})
-          </h3>
-          {rooms.length === 0 ? (
-            <div className="text-xs text-ink-500">No rooms created yet.</div>
-          ) : (
-            <div className="space-y-2 text-xs">
-              {rooms.map((r) => (
-                <div key={r.code} className="rounded-lg bg-canvas-50 p-3">
-                  <div className="flex justify-between font-bold text-ink-900">
-                    <span>{r.title}</span>
-                    <span className="font-mono text-primary-600">{r.code}</span>
-                  </div>
-                  <div className="mt-1 text-ink-600">
-                    Host: {r.hostUserId} • Members ({r.members?.length || 0}):{' '}
-                    {(r.members || []).map((m) => `${m.displayName} (@${m.id})`).join(', ')}
-                  </div>
-                </div>
-              ))}
+        <div className="space-y-4">
+          <form onSubmit={createAdminRoom} className="rounded-xl border border-ink-200 bg-canvas-0 p-4 space-y-3">
+            <h3 className="flex items-center gap-1.5 text-sm font-bold text-ink-900">
+              <Users className="h-4 w-4 text-primary-600" /> Create New Play-Together Room
+            </h3>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <input
+                required
+                placeholder="Room Title (e.g. IPL Finals Squad)"
+                value={newRoom.title}
+                onChange={(e) => setNewRoom((p) => ({ ...p, title: e.target.value }))}
+                className="rounded-lg border border-ink-200 bg-canvas-50 px-3 py-2 text-xs text-ink-900"
+              />
+              <input
+                placeholder="Custom Code (optional, e.g. VIP-07)"
+                value={newRoom.code}
+                onChange={(e) => setNewRoom((p) => ({ ...p, code: e.target.value }))}
+                className="rounded-lg border border-ink-200 bg-canvas-50 px-3 py-2 text-xs uppercase text-ink-900"
+              />
+              <select
+                value={newRoom.gameType}
+                onChange={(e) => setNewRoom((p) => ({ ...p, gameType: e.target.value }))}
+                className="rounded-lg border border-ink-200 bg-canvas-50 px-3 py-2 text-xs font-semibold text-ink-900"
+              >
+                <option value="cricket">🏏 Cricket Challenge</option>
+                <option value="spin">🎡 Spin &amp; Win Lounge</option>
+                <option value="aviator">✈️ Aviator Squad Flight</option>
+                <option value="mines">💎 Mines Vault Table</option>
+              </select>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  min="5"
+                  placeholder="Stake Ṁ"
+                  value={newRoom.entryStake}
+                  onChange={(e) => setNewRoom((p) => ({ ...p, entryStake: e.target.value }))}
+                  className="rounded-lg border border-ink-200 bg-canvas-50 px-3 py-2 text-xs text-ink-900"
+                />
+                <input
+                  type="number"
+                  min="2"
+                  max="100"
+                  placeholder="Max Players"
+                  value={newRoom.maxPlayers}
+                  onChange={(e) => setNewRoom((p) => ({ ...p, maxPlayers: e.target.value }))}
+                  className="rounded-lg border border-ink-200 bg-canvas-50 px-3 py-2 text-xs text-ink-900"
+                />
+              </div>
             </div>
-          )}
+            <button
+              type="submit"
+              className="w-full rounded-xl bg-primary-600 py-2.5 text-xs font-bold text-white hover:bg-primary-700"
+            >
+              Create &amp; Open Room for Players
+            </button>
+          </form>
+
+          <div className="rounded-xl border border-ink-200 bg-canvas-0 p-4">
+            <h3 className="mb-3 text-sm font-bold text-ink-900">Manage Active Rooms ({rooms.length})</h3>
+            {rooms.length === 0 ? (
+              <div className="text-xs text-ink-500">No rooms created yet.</div>
+            ) : (
+              <div className="space-y-2 text-xs">
+                {rooms.map((r) => (
+                  <div key={r.code} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-canvas-50 p-3">
+                    <div>
+                      <div className="flex items-center gap-2 font-bold text-ink-900">
+                        <span>{r.title}</span>
+                        <span className="font-mono text-primary-600">{r.code}</span>
+                        <span className="rounded bg-ink-100 px-1.5 py-0.5 text-[10px] uppercase text-ink-700">
+                          {r.gameType || r.category} • Ṁ{r.entryStake || 50}
+                        </span>
+                        <span className={`text-[10px] font-bold uppercase ${r.status === 'open' ? 'text-yes-600' : 'text-no-600'}`}>
+                          {r.status || 'open'}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-ink-600">
+                        Members ({r.members?.length || 0}/{r.maxPlayers || 25}):{' '}
+                        {(r.members || []).map((m) => `${m.displayName} (@${m.id})`).join(', ')}
+                      </div>
+                    </div>
+                    <div className="flex gap-1">
+                      {['open', 'locked', 'closed'].map((st) => (
+                        <button
+                          key={st}
+                          onClick={() => updateRoomStatus(r.code, st)}
+                          className={`rounded px-2 py-1 text-[11px] font-bold uppercase ${
+                            (r.status || 'open') === st
+                              ? 'bg-primary-600 text-white'
+                              : 'border border-ink-200 bg-canvas-0 text-ink-700'
+                          }`}
+                        >
+                          {st}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

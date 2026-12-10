@@ -421,6 +421,30 @@ test('End-to-end HTTP API: Cricket, No-Politics guard, Spin, Aviator, Mines, Bot
       assert.equal(claim.status, 200)
       assert.equal(claim.data.user.cashbackVault, 0)
     }
+
+    // 14. Admin creates configured Game Room, toggles lock/open, player joins & plays inside room
+    const adminRoom = await req('/api/rooms', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminLogin.data.token}` },
+      body: { title: 'VIP Spin Lounge', code: 'VIPSPIN', gameType: 'spin', entryStake: 75, maxPlayers: 10 },
+    })
+    assert.equal(adminRoom.status, 201)
+    assert.equal(adminRoom.data.room.code, 'VIPSPIN')
+
+    const lockRes = await req('/api/admin/rooms/VIPSPIN', {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${adminLogin.data.token}` },
+      body: { status: 'open' },
+    })
+    assert.equal(lockRes.status, 200)
+
+    const playInRoom = await req('/api/rooms/VIPSPIN/play', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bioLogin.data.token}` },
+      body: { stake: 75, pick: 'Balanced Spin' },
+    })
+    assert.equal(playInRoom.status, 200)
+    assert.equal(playInRoom.data.room.plays.length, 1)
   } finally {
     await srv.close()
   }

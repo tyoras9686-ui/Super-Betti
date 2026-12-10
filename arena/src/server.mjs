@@ -215,34 +215,71 @@ export function createArenaApp({
     res.json({ player: formatPublicUser(u) })
   })
 
+  function formatRoom(r) {
+    return {
+      code: r.code,
+      title: r.title,
+      hostUserId: r.host_user_id,
+      category: r.category,
+      gameType: r.game_type || r.category || 'cricket',
+      entryStake: r.entry_stake ?? 50,
+      maxPlayers: r.max_players ?? 20,
+      status: r.status || 'open',
+      members: JSON.parse(r.members_json || '[]'),
+      plays: JSON.parse(r.plays_json || '[]'),
+      createdAt: r.created_at,
+    }
+  }
+
   app.get('/api/rooms', (_req, res) => {
-    const rows = db.prepare('SELECT * FROM rooms ORDER BY created_at DESC LIMIT 20').all()
-    res.json({
-      rooms: rows.map((r) => ({
-        code: r.code,
-        title: r.title,
-        hostUserId: r.host_user_id,
-        category: r.category,
-        members: JSON.parse(r.members_json || '[]'),
-        createdAt: r.created_at,
-      })),
-    })
+    const rows = db.prepare('SELECT * FROM rooms ORDER BY created_at DESC LIMIT 30').all()
+    res.json({ rooms: rows.map(formatRoom) })
   })
 
   app.post('/api/rooms', (req, res) => {
     const user = requireUser(req, res)
     if (!user) return
-    const code = `SB-${Math.floor(1000 + Math.random() * 9000)}`
-    const title = String(req.body?.title || `${user.display_name}'s Match Room`).slice(0, 50)
-    const category = String(req.body?.category || 'cricket')
+    const rawCode = String(req.body?.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '')
+    const code = rawCode.length >= 4 ? rawCode.slice(0, 14) : `SB-${Math.floor(1000 + Math.random() * 9000)}`
+    const title = String(req.body?.title || `${user.display_name}'s Game Room`).trim().slice(0, 50)
+    const gameType = ['cricket', 'spin', 'aviator', 'mines'].includes(req.body?.gameType)
+      ? req.body.gameType
+      : 'cricket'
+    const entryStake = Math.max(5, Math.min(5000, Number(req.body?.entryStake) || 50))
+    const maxPlayers = Math.max(2, Math.min(100, Number(req.body?.maxPlayers) || 25))
+    const status = ['open', 'locked', 'closed'].includes(req.body?.status) ? req.body.status : 'open'
     const members = [{ id: user.id, username: user.username, displayName: user.display_name }]
     const now = Date.now()
-    db.prepare(
-      'INSERT INTO rooms (code, title, host_user_id, category, members_json, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run(code, title, user.id, category, JSON.stringify(members), now)
-    const room = { code, title, hostUserId: user.id, category, members, createdAt: now }
+    try {
+      db.prepare(
+        `INSERT INTO rooms (code, title, host_user_id, category, game_type, entry_stake, max_players, status, members_json, plays_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?)`
+      ).run(code, title, user.id, gameType, gameType, entryStake, maxPlayers, status, JSON.stringify(members), now)
+    } catch (err) {
+      return res.status(400).json({ error: 'Room code already exists' })
+    }
+    const room = formatRoom(db.prepare('SELECT * FROM rooms WHERE code = ?').get(code))
     broadcast('room:update', room)
     res.status(201).json({ room })
+  })
+
+  app.patch('/api/admin/rooms/:code', (req, res) => {
+    const admin = requireAdmin(req, res)
+    if (!admin) return
+    const code = String(req.params.code || '').trim().toUpperCase()
+    const row = db.prepare('SELECT * FROM rooms WHERE code = ?').get(code)
+    if (!row) return res.status(404).json({ error: 'Room not found' })
+    const nextTitle = req.body?.title ? String(req.body.title).trim().slice(0, 50) : row.title
+    const nextGame = ['cricket', 'spin', 'aviator', 'mines'].includes(req.body?.gameType) ? req.body.gameType : row.game_type
+    const nextStake = req.body?.entryStake != null ? Math.max(5, Math.min(5000, Number(req.body.entryStake))) : row.entry_stake
+    const nextMax = req.body?.maxPlayers != null ? Math.max(2, Math.min(100, Number(req.body.maxPlayers))) : row.max_players
+    const nextStatus = ['open', 'locked', 'closed'].includes(req.body?.status) ? req.body.status : row.status
+    db.prepare(
+      'UPDATE rooms SET title = ?, category = ?, game_type = ?, entry_stake = ?, max_players = ?, status = ? WHERE code = ?'
+    ).run(nextTitle, nextGame, nextGame, nextStake, nextMax, nextStatus, code)
+    const room = formatRoom(db.prepare('SELECT * FROM rooms WHERE code = ?').get(code))
+    broadcast('room:update', room)
+    res.json({ room })
   })
 
   app.post('/api/rooms/:code/join', (req, res) => {
@@ -251,21 +288,95 @@ export function createArenaApp({
     const code = String(req.params.code || '').trim().toUpperCase()
     const row = db.prepare('SELECT * FROM rooms WHERE code = ?').get(code)
     if (!row) return res.status(404).json({ error: 'Room code not found' })
+    if (row.status === 'closed') return res.status(400).json({ error: 'Room is closed by Admin' })
     const members = JSON.parse(row.members_json || '[]')
     if (!members.some((m) => m.id === user.id)) {
+      if (row.status === 'locked') return res.status(400).json({ error: 'Room is locked' })
+      if (members.length >= (row.max_players || 25)) return res.status(400).json({ error: 'Room is full' })
       members.push({ id: user.id, username: user.username, displayName: user.display_name })
       db.prepare('UPDATE rooms SET members_json = ? WHERE code = ?').run(JSON.stringify(members), code)
     }
-    const room = {
-      code: row.code,
-      title: row.title,
-      hostUserId: row.host_user_id,
-      category: row.category,
-      members,
-      createdAt: row.created_at,
-    }
+    const room = formatRoom(db.prepare('SELECT * FROM rooms WHERE code = ?').get(code))
     broadcast('room:update', room)
     res.json({ room })
+  })
+
+  app.post('/api/rooms/:code/play', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const code = String(req.params.code || '').trim().toUpperCase()
+    const row = db.prepare('SELECT * FROM rooms WHERE code = ?').get(code)
+    if (!row) return res.status(404).json({ error: 'Room not found' })
+    if (row.status !== 'open') return res.status(400).json({ error: `Room is ${row.status}` })
+
+    const stake = Math.max(5, Math.min(5000, Math.round(Number(req.body?.stake || row.entry_stake || 50) * 100) / 100))
+    const pick = String(req.body?.pick || 'Play').trim().slice(0, 30)
+    const now = Date.now()
+
+    try {
+      const result = withTransaction(db, () => {
+        const fresh = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)
+        if (!fresh || fresh.balance < stake) {
+          throw new Error(`Insufficient Curiosity Coins (balance: ${Math.floor(fresh?.balance ?? 0)} CC)`)
+        }
+        const members = JSON.parse(row.members_json || '[]')
+        if (!members.some((m) => m.id === user.id)) {
+          members.push({ id: user.id, username: user.username, displayName: user.display_name })
+        }
+
+        let mult = 0
+        if (row.game_type === 'spin') {
+          const roll = rollSpinWheel({
+            riskMode: 'balanced',
+            houseEdge: 0.04,
+            serverSeed: generateServerSeed(),
+            clientSeed: `${code}-${user.id}`,
+            nonce: now % 100000,
+          })
+          mult = roll.segment.multiplier
+        } else if (row.game_type === 'aviator') {
+          mult = Math.random() < 0.55 ? Math.round((1.2 + Math.random() * 1.9) * 100) / 100 : 0
+        } else if (row.game_type === 'mines') {
+          mult = Math.random() < 0.6 ? Math.round((1.3 + Math.random() * 1.5) * 100) / 100 : 0
+        } else {
+          // Cricket quick over challenge inside room
+          mult = Math.random() < 0.52 ? 1.85 : 0
+        }
+
+        const payout = Math.round(stake * mult * 100) / 100
+        const cashbackEarned = payout < stake ? Math.round((stake - payout) * 0.08 * 100) / 100 : 0
+        db.prepare(
+          'UPDATE users SET balance = balance - ? + ?, total_wagered = total_wagered + ?, total_won = total_won + ?, cashback_vault = cashback_vault + ?, last_active_at = ? WHERE id = ?'
+        ).run(stake, payout, stake, payout, cashbackEarned, now, user.id)
+
+        const plays = JSON.parse(row.plays_json || '[]')
+        const playEntry = {
+          id: `rp-${crypto.randomUUID().slice(0, 6)}`,
+          userId: user.id,
+          displayName: user.display_name,
+          pick,
+          stake,
+          multiplier: mult,
+          payout,
+          createdAt: now,
+        }
+        const nextPlays = [playEntry, ...plays].slice(0, 25)
+        db.prepare('UPDATE rooms SET members_json = ?, plays_json = ? WHERE code = ?').run(
+          JSON.stringify(members),
+          JSON.stringify(nextPlays),
+          code
+        )
+        return {
+          play: playEntry,
+          room: formatRoom(db.prepare('SELECT * FROM rooms WHERE code = ?').get(code)),
+          user: formatPublicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)),
+        }
+      })
+      broadcast('room:update', result.room)
+      res.json(result)
+    } catch (err) {
+      res.status(400).json({ error: err.message })
+    }
   })
 
   app.post('/api/auth/register', (req, res) => {

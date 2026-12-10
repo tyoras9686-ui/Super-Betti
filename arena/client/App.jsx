@@ -363,11 +363,7 @@ export function App() {
             <PlayTogetherPanel
               api={api}
               user={user}
-              onAuthSuccess={(res) => {
-                localStorage.setItem('sb_token', res.token)
-                setSessionToken(res.token)
-                setUser(res.user)
-              }}
+              onUserUpdate={setUser}
               onToast={toast}
             />
           )}

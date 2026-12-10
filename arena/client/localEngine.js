@@ -227,15 +227,52 @@ function createInitialState() {
     markets: mkts,
     rooms: [
       {
-        code: 'IPL-7070',
-        title: 'Wankhede MI vs CSK Watch Party',
-        hostUserId: 'p-rohan',
+        code: 'SB-IPL1',
+        title: 'IPL MI vs CSK Watch Room',
+        hostUserId: 'superadmin',
         category: 'cricket',
+        gameType: 'cricket',
+        entryStake: 50,
+        maxPlayers: 30,
+        status: 'open',
         members: [
+          { id: 'superadmin', username: 'superadmin', displayName: 'Super Admin' },
           { id: 'p-rohan', username: 'rohan_mehta', displayName: 'Rohan Mehta' },
+        ],
+        plays: [],
+        createdAt: now,
+      },
+      {
+        code: 'SB-SPIN',
+        title: 'Spin & Win VIP Lounge',
+        hostUserId: 'superadmin',
+        category: 'spin',
+        gameType: 'spin',
+        entryStake: 50,
+        maxPlayers: 25,
+        status: 'open',
+        members: [
+          { id: 'superadmin', username: 'superadmin', displayName: 'Super Admin' },
           { id: 'p-ananya', username: 'ananya_v', displayName: 'Ananya Verma' },
         ],
-        createdAt: now,
+        plays: [],
+        createdAt: now - 60000,
+      },
+      {
+        code: 'SB-AV88',
+        title: 'Aviator Squad Flight',
+        hostUserId: 'superadmin',
+        category: 'aviator',
+        gameType: 'aviator',
+        entryStake: 100,
+        maxPlayers: 25,
+        status: 'open',
+        members: [
+          { id: 'superadmin', username: 'superadmin', displayName: 'Super Admin' },
+          { id: 'p-vikram', username: 'vikram_singh', displayName: 'Vikram Singh' },
+        ],
+        plays: [],
+        createdAt: now - 120000,
       },
     ],
     positions: [],
@@ -602,19 +639,48 @@ class LocalBrowserEngine {
       return { player: found }
     }
     if (path === '/api/rooms' && method === 'GET') {
-      return { rooms: this.db.rooms || [] }
+      return {
+        rooms: (this.db.rooms || []).map((r) => ({
+          ...r,
+          gameType: r.gameType || r.category || 'cricket',
+          entryStake: r.entryStake ?? 50,
+          maxPlayers: r.maxPlayers ?? 25,
+          status: r.status || 'open',
+          plays: r.plays || [],
+        })),
+      }
     }
     if (path === '/api/rooms' && method === 'POST') {
-      const code = `SB-${Math.floor(1000 + Math.random() * 9000)}`
+      const rawCode = String(body.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '')
+      const code = rawCode.length >= 4 ? rawCode.slice(0, 14) : `SB-${Math.floor(1000 + Math.random() * 9000)}`
+      const gameType = ['cricket', 'spin', 'aviator', 'mines'].includes(body.gameType) ? body.gameType : 'cricket'
       const room = {
         code,
-        title: body.title || `${user.displayName}'s Match Room`,
+        title: body.title || `${user.displayName}'s Game Room`,
         hostUserId: user.id,
-        category: body.category || 'cricket',
+        category: gameType,
+        gameType,
+        entryStake: Math.max(5, Math.min(5000, Number(body.entryStake) || 50)),
+        maxPlayers: Math.max(2, Math.min(100, Number(body.maxPlayers) || 25)),
+        status: ['open', 'locked', 'closed'].includes(body.status) ? body.status : 'open',
         members: [{ id: user.id, username: user.username, displayName: user.displayName }],
+        plays: [],
         createdAt: Date.now(),
       }
       this.db.rooms = [room, ...(this.db.rooms || [])]
+      this.save()
+      return { room }
+    }
+    if (path.startsWith('/api/admin/rooms/') && method === 'PATCH') {
+      if (user.role !== 'admin') throw new Error('Admin privileges required')
+      const code = path.split('/')[4]?.toUpperCase()
+      const room = (this.db.rooms || []).find((r) => r.code === code)
+      if (!room) throw new Error('Room not found')
+      if (body.title) room.title = body.title
+      if (body.gameType) { room.gameType = body.gameType; room.category = body.gameType }
+      if (body.entryStake != null) room.entryStake = Number(body.entryStake)
+      if (body.maxPlayers != null) room.maxPlayers = Number(body.maxPlayers)
+      if (body.status) room.status = body.status
       this.save()
       return { room }
     }
@@ -622,11 +688,62 @@ class LocalBrowserEngine {
       const code = path.split('/')[3]?.toUpperCase()
       const room = (this.db.rooms || []).find((r) => r.code === code)
       if (!room) throw new Error('Room code not found')
+      if (room.status === 'closed') throw new Error('Room is closed by Admin')
       if (!room.members.some((m) => m.id === user.id)) {
+        if (room.status === 'locked') throw new Error('Room is locked')
         room.members.push({ id: user.id, username: user.username, displayName: user.displayName })
         this.save()
       }
       return { room }
+    }
+    if (path.startsWith('/api/rooms/') && path.endsWith('/play') && method === 'POST') {
+      const code = path.split('/')[3]?.toUpperCase()
+      const room = (this.db.rooms || []).find((r) => r.code === code)
+      if (!room) throw new Error('Room not found')
+      if ((room.status || 'open') !== 'open') throw new Error(`Room is ${room.status}`)
+      const stake = Math.max(5, Math.min(5000, Number(body.stake || room.entryStake || 50)))
+      if (user.balance < stake) throw new Error('Insufficient Curiosity Coins')
+      const gType = room.gameType || room.category || 'cricket'
+      let mult = 0
+      if (gType === 'spin') {
+        const cfg = getSpinConfig('balanced', Number(this.db.config.spin_house_edge))
+        const r = Math.random() * cfg.segments.reduce((s, x) => s + x.weight, 0)
+        let acc = 0
+        for (const s of cfg.segments) {
+          acc += s.weight
+          if (r < acc) { mult = s.multiplier; break }
+        }
+      } else if (gType === 'aviator') {
+        mult = Math.random() < 0.55 ? Math.round((1.2 + Math.random() * 1.9) * 100) / 100 : 0
+      } else if (gType === 'mines') {
+        mult = Math.random() < 0.6 ? Math.round((1.3 + Math.random() * 1.5) * 100) / 100 : 0
+      } else {
+        mult = Math.random() < 0.52 ? 1.85 : 0
+      }
+      const payout = Math.round(stake * mult * 100) / 100
+      user.balance = user.balance - stake + payout
+      user.totalWagered = (user.totalWagered || 0) + stake
+      user.totalWon = (user.totalWon || 0) + payout
+      if (payout < stake) {
+        user.cashbackVault = Math.round(((user.cashbackVault || 0) + (stake - payout) * 0.08) * 100) / 100
+      }
+      user.lastActiveAt = Date.now()
+      if (!room.members.some((m) => m.id === user.id)) {
+        room.members.push({ id: user.id, username: user.username, displayName: user.displayName })
+      }
+      const playEntry = {
+        id: `rp-${Date.now()}`,
+        userId: user.id,
+        displayName: user.displayName,
+        pick: String(body.pick || 'Play').slice(0, 30),
+        stake,
+        multiplier: mult,
+        payout,
+        createdAt: Date.now(),
+      }
+      room.plays = [playEntry, ...(room.plays || [])].slice(0, 25)
+      this.save()
+      return { play: playEntry, room, user }
     }
     if (path === '/api/auth/register' && method === 'POST') {
       const cleanId = String(body.username || body.playerId || '')
