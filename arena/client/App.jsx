@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Download, Grid3X3, Moon, PlusCircle, Shield, SlidersHorizontal, Spade, Sun, TrendingUp, Trophy, UserCircle2, Users, X } from 'lucide-react'
 import { APK_DOWNLOAD_URL, callApi, subscribeLiveUpdates } from './apiClient'
 import { AccountModal } from './components/AccountModal'
@@ -23,6 +23,8 @@ export function App() {
   const [lang, setLang] = useState(() => localStorage.getItem('sb_lang') || 'en')
   const [sessionToken, setSessionToken] = useState(() => localStorage.getItem('sb_token') || '')
   const [userId, setUserId] = useState('player-you')
+  const authRef = useRef({ sessionToken, userId })
+  authRef.current = { sessionToken, userId }
   const [user, setUser] = useState(null)
   const [users, setUsers] = useState([])
   const [positions, setPositions] = useState([])
@@ -54,7 +56,7 @@ export function App() {
   }
 
   async function api(path, opts = {}) {
-    return callApi(path, opts, { sessionToken, userId })
+    return callApi(path, opts, authRef.current)
   }
 
   async function refreshData() {
@@ -461,11 +463,15 @@ export function App() {
                   <label className="text-xs text-ink-500">
                     Active Profile
                     <select
-                      value={userId}
+                      id="console-active-profile"
+                      name="activeProfile"
+                      value={user?.id || userId}
                       onChange={(e) => setUserId(e.target.value)}
                       className="mt-1 w-full rounded-lg border border-ink-200 bg-canvas-50 px-3 py-2 text-sm text-ink-900"
                     >
-                      <option value="player-you">Aarav (Player)</option>
+                      <option value={user?.id || userId}>
+                        {user ? `${user.displayName} (${user.role})` : 'Aarav (Player)'}
+                      </option>
                     </select>
                   </label>
                   <label className="text-xs text-ink-500">
@@ -668,16 +674,28 @@ export function App() {
         onClose={() => setAccountOpen(false)}
         onAuthSuccess={(res) => {
           localStorage.setItem('sb_token', res.token)
+          authRef.current = { sessionToken: res.token, userId: res.user?.id || userId }
           setSessionToken(res.token)
           setUser(res.user)
           if (res.user?.preferredLang) handleChangeLang(res.user.preferredLang)
           if (res.user?.role === 'admin') setActiveTab('admin')
         }}
-        onLogout={() => {
+        onLogout={async () => {
           api('/api/auth/logout', { method: 'POST' }).catch(() => {})
           localStorage.removeItem('sb_token')
+          authRef.current = { sessionToken: '', userId: 'player-you' }
           setSessionToken('')
+          setUserId('player-you')
+          setUser(null)
           if (activeTab === 'admin') setActiveTab('home')
+          try {
+            const guestMe = await callApi('/api/me', {}, { sessionToken: '', userId: 'player-you' })
+            setUser(guestMe.user)
+            setPositions(guestMe.positions || [])
+          } catch {
+            // ignore
+          }
+          toast('Signed out')
         }}
         onProfileUpdated={(updated) => {
           setUser(updated)

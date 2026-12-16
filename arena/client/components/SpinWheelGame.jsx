@@ -188,20 +188,23 @@ export function SpinWheelGame({ api, user, onUserUpdate, onToast }) {
     <div className="space-y-3">
       {/* Recent Multipliers Strip */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-        {recentSpins.slice(0, 14).map((r, idx) => (
-          <span
-            key={r.id || idx}
-            className={`shrink-0 rounded-md px-2 py-0.5 font-mono text-xs font-bold ${
-              r.multiplier >= 4
-                ? 'bg-amber-500/20 text-amber-500'
-                : r.multiplier >= 1
-                ? 'bg-yes-500/15 text-yes-600'
-                : 'bg-ink-100 text-ink-500'
-            }`}
-          >
-            {Number(r.multiplier).toFixed(1)}x
-          </span>
-        ))}
+        {recentSpins.slice(0, 14).map((r, idx) => {
+          const mult = Number.isFinite(Number(r.multiplier)) ? Number(r.multiplier) : 0
+          return (
+            <span
+              key={r.id || idx}
+              className={`shrink-0 rounded-md px-2 py-0.5 font-mono text-xs font-bold ${
+                mult >= 4
+                  ? 'bg-amber-500/20 text-amber-500'
+                  : mult >= 1
+                  ? 'bg-yes-500/15 text-yes-600'
+                  : 'bg-ink-100 text-ink-500'
+              }`}
+            >
+              {mult.toFixed(1)}x
+            </span>
+          )
+        })}
       </div>
 
       <div className="grid gap-3 md:grid-cols-12">
@@ -291,6 +294,8 @@ export function SpinWheelGame({ api, user, onUserUpdate, onToast }) {
               </div>
               <div className="flex items-center gap-1.5">
                 <input
+                  id="spin-stake-input"
+                  name="spinStake"
                   type="number"
                   min="1"
                   max="5000"
@@ -336,8 +341,10 @@ export function SpinWheelGame({ api, user, onUserUpdate, onToast }) {
             {/* Auto-Spin & Profit Lock */}
             <div className="grid grid-cols-2 gap-2">
               <input
+                id="spin-stop-profit"
+                name="stopProfit"
                 type="number"
-                placeholder="Profit Lock (+Ṁ)"
+                placeholder="Profit Lock"
                 value={stopProfit}
                 onChange={(e) => setStopProfit(e.target.value)}
                 className="min-w-0 rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2 text-xs text-ink-900"

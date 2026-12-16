@@ -1,3 +1,4 @@
+import { calculateCpmmPurchase, calculateCpmmSaleProceeds, getCpmmProbability } from '../src/cpmm.mjs'
 import { CARD_GAMES_CATALOG, rollCardGameRound } from '../src/cards.mjs'
 import { buildCricketExchangeBook, resolveCricketFancyRound } from '../src/exchange.mjs'
 
@@ -8,7 +9,7 @@ import { buildCricketExchangeBook, resolveCricketFancyRound } from '../src/excha
  * Exchange/Bookmaker/Fancy books, and realistic Indian player profiles.
  */
 
-const STORAGE_KEY = 'super_betti_local_v1'
+const STORAGE_KEY = 'super_betti_local_v2'
 
 const SPIN_BASE_MODES = {
   safe: {
@@ -304,8 +305,22 @@ class LocalBrowserEngine {
       }
     })()
     this.db = saved && saved.markets ? saved : createInitialState()
-    if (!this.db.users.some((u) => u.id === 'superadmin')) {
+    if (!this.db.users.some((u) => u.id === 'player-you')) {
       this.db.users.unshift({
+        id: 'player-you',
+        username: 'aarav_play',
+        displayName: 'Aarav (You)',
+        balance: 2500,
+        role: 'player',
+        status: 'active',
+        preferredLang: 'en',
+        bio: '',
+        totalWagered: 0,
+        totalWon: 0,
+      })
+    }
+    if (!this.db.users.some((u) => u.id === 'superadmin')) {
+      this.db.users.push({
         id: 'superadmin',
         username: 'superadmin',
         displayName: 'Super Admin',
@@ -351,7 +366,12 @@ class LocalBrowserEngine {
   }
 
   getUser(uid) {
-    return this.db.users.find((u) => u.id === uid) || this.db.users[0]
+    return (
+      this.db.users.find((u) => u.id === uid) ||
+      this.db.users.find((u) => u.id === 'player-you') ||
+      this.db.users.find((u) => u.role !== 'admin') ||
+      this.db.users[0]
+    )
   }
 
   startAviatorRound() {
@@ -569,17 +589,12 @@ class LocalBrowserEngine {
     if (!mkt || mkt.isResolved) throw new Error('Market unavailable')
     if (user.balance < amount) throw new Error('Insufficient coins')
 
-    const k = Math.sqrt(mkt.poolYes * mkt.poolNo) ** 2
-    const y = mkt.poolYes
-    const n = mkt.poolNo
-    const shares =
-      outcome === 'YES'
-        ? y + amount - (k * (amount + n) ** -0.5) ** 2
-        : n + amount - (k * (amount + y) ** -0.5) ** 2
+    const trade = calculateCpmmPurchase({ YES: mkt.poolYes, NO: mkt.poolNo }, mkt.p || 0.5, amount, outcome)
+    const shares = trade.shares
 
-    mkt.poolYes = outcome === 'YES' ? y - shares + amount : y + amount
-    mkt.poolNo = outcome === 'YES' ? n + amount : n - shares + amount
-    mkt.prob = getCpmmProb(mkt.poolYes, mkt.poolNo)
+    mkt.poolYes = trade.newPool.YES
+    mkt.poolNo = trade.newPool.NO
+    mkt.prob = Math.max(0.02, Math.min(0.98, getCpmmProbability(trade.newPool, mkt.p || 0.5)))
     mkt.bookie = computeBookieQuote(mkt.prob)
     mkt.volume += amount
     mkt.probHistory = [...mkt.probHistory.slice(-29), { x: Date.now(), y: mkt.prob }]
@@ -1023,24 +1038,18 @@ class LocalBrowserEngine {
       const pos = this.db.positions.find((p) => p.market_id === mktId && p.user_id === user.id)
       const held = outcome === 'YES' ? pos?.yes_shares ?? 0 : pos?.no_shares ?? 0
       if (held <= 0.01) throw new Error(`No ${outcome} shares to sell`)
-      const y = mkt.poolYes
-      const n = mkt.poolNo
-      const s = held
-      const proceeds =
-        outcome === 'YES'
-          ? (y + n + s - Math.sqrt(Math.max(0, (y + n + s) ** 2 - 4 * n * s))) / 2
-          : (y + n + s - Math.sqrt(Math.max(0, (y + n + s) ** 2 - 4 * y * s))) / 2
-      const cleanProceeds = Math.round(Math.max(0, proceeds) * 100) / 100
+      const sale = calculateCpmmSaleProceeds({ YES: mkt.poolYes, NO: mkt.poolNo }, mkt.p || 0.5, held, outcome)
+      const cleanProceeds = Math.round(Math.max(0, sale.proceeds) * 100) / 100
       if (outcome === 'YES') {
-        mkt.poolYes = y + s - cleanProceeds
-        mkt.poolNo = n - cleanProceeds
+        mkt.poolYes = sale.newPool.YES
+        mkt.poolNo = sale.newPool.NO
         pos.yes_shares = 0
       } else {
-        mkt.poolYes = y - cleanProceeds
-        mkt.poolNo = n + s - cleanProceeds
+        mkt.poolYes = sale.newPool.YES
+        mkt.poolNo = sale.newPool.NO
         pos.no_shares = 0
       }
-      mkt.prob = Math.max(0.02, Math.min(0.98, getCpmmProb(mkt.poolYes, mkt.poolNo)))
+      mkt.prob = Math.max(0.02, Math.min(0.98, getCpmmProbability(sale.newPool, mkt.p || 0.5)))
       mkt.bookie = computeBookieQuote(mkt.prob)
       mkt.volume += cleanProceeds
       user.balance += cleanProceeds

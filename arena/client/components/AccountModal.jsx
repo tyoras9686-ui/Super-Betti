@@ -416,7 +416,7 @@ export function AccountModal({
           </div>
         )}
         <div className="mt-4 border-t border-ink-100 pt-3 flex items-center justify-between text-xs">
-          <span className="text-ink-500">Android App (`superbetti.apk`)</span>
+          <span className="text-ink-500">Android App (superbetti.apk)</span>
           <a
             href={APK_DOWNLOAD_URL}
             download="superbetti.apk"

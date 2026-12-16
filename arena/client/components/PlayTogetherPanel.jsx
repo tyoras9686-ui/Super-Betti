@@ -15,6 +15,7 @@ export function PlayTogetherPanel({ api, user, onUserUpdate, onToast }) {
   const [stake, setStake] = useState(50)
   const [pick, setPick] = useState('')
   const [busy, setBusy] = useState(false)
+  const [joinError, setJoinError] = useState('')
 
   async function loadRooms() {
     try {
@@ -33,7 +34,11 @@ export function PlayTogetherPanel({ api, user, onUserUpdate, onToast }) {
 
   async function handleEnterRoom(codeInput) {
     const code = (codeInput || joinCode).trim().toUpperCase()
-    if (!code) return
+    if (!code) {
+      setJoinError('Enter a room code first (e.g. SB-IPL1)')
+      return
+    }
+    setJoinError('')
     try {
       const res = await api(`/api/rooms/${encodeURIComponent(code)}/join`, { method: 'POST' })
       setJoinCode('')
@@ -44,6 +49,7 @@ export function PlayTogetherPanel({ api, user, onUserUpdate, onToast }) {
       onToast(`Entered ${res.room.title}`)
       loadRooms()
     } catch (err) {
+      setJoinError(err.message || 'Room code not found')
       onToast(err.message, true)
     }
   }
@@ -219,20 +225,28 @@ export function PlayTogetherPanel({ api, user, onUserUpdate, onToast }) {
             e.preventDefault()
             handleEnterRoom()
           }}
-          className="flex gap-1.5"
+          className="flex flex-col gap-1"
         >
-          <input
-            placeholder="Room code (e.g. SB-IPL1)"
-            value={joinCode}
-            onChange={(e) => setJoinCode(e.target.value)}
-            className="w-40 rounded-lg border border-ink-200 bg-canvas-50 px-2.5 py-2 text-xs uppercase text-ink-900"
-          />
-          <button
-            type="submit"
-            className="rounded-lg bg-primary-600 px-3 py-2 text-xs font-bold text-white hover:bg-primary-700"
-          >
-            Enter
-          </button>
+          <div className="flex gap-1.5">
+            <input
+              id="room-code-input"
+              name="roomCode"
+              placeholder="Code (e.g. SB-IPL1)"
+              value={joinCode}
+              onChange={(e) => {
+                setJoinCode(e.target.value)
+                if (joinError) setJoinError('')
+              }}
+              className="w-44 rounded-lg border border-ink-200 bg-canvas-50 px-2.5 py-2 text-xs uppercase text-ink-900"
+            />
+            <button
+              type="submit"
+              className="rounded-lg bg-primary-600 px-3 py-2 text-xs font-bold text-white hover:bg-primary-700"
+            >
+              Enter
+            </button>
+          </div>
+          {joinError && <span className="text-[11px] font-semibold text-no-600">{joinError}</span>}
         </form>
       </div>
 
