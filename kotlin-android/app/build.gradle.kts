@@ -12,8 +12,8 @@ android {
         applicationId = "com.manifold.india"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 3
+        versionName = "1.3.0"
         // Android emulator maps 10.0.2.2 -> host localhost:3080
         buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:3080\"")
         buildConfigField("String", "WS_URL", "\"ws://10.0.2.2:3080/ws\"")

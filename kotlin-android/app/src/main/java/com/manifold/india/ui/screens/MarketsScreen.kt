@@ -23,6 +23,7 @@ import com.manifold.india.data.CricketMatch
 import com.manifold.india.data.MarketItem
 import com.manifold.india.ui.theme.ManifoldCoralNo
 import com.manifold.india.ui.theme.ManifoldTealYes
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
@@ -32,6 +33,7 @@ fun MarketsScreen(
     cricketOnly: Boolean,
     onSimBall: (String, String?) -> Unit,
     onBet: (MarketItem, String, Double) -> Unit,
+    onFancyBet: suspend (String, String, String, Double) -> String = { _, _, _, _ -> "" },
 ) {
     var betDialogTarget by remember { mutableStateOf<Pair<MarketItem, String>?>(null) }
     var stakeInput by remember { mutableStateOf("50") }
@@ -54,6 +56,12 @@ fun MarketsScreen(
                 probA = linked?.prob ?: match.fairWinProbA,
                 linked = linked,
                 onSimBall = onSimBall,
+                onInlineExchangeBet = { outcome, amt ->
+                    if (linked != null && !linked.isResolved) {
+                        onBet(linked, outcome, amt)
+                    }
+                },
+                onFancyPlay = { fKind, pick, amt -> onFancyBet(match.id, fKind, pick, amt) },
                 onClickTeam = { outcome ->
                     if (linked != null && !linked.isResolved) {
                         betDialogTarget = linked to outcome
@@ -142,10 +150,29 @@ private fun MatchCard(
     probA: Double,
     linked: MarketItem?,
     onSimBall: (String, String?) -> Unit,
+    onInlineExchangeBet: (String, Double) -> Unit,
+    onFancyPlay: suspend (String, String, Double) -> String,
     onClickTeam: (String) -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    var bookTab by remember { mutableStateOf("matchodds") } // matchodds | bookmaker | fancy
+    var slipLabel by remember { mutableStateOf<String?>(null) }
+    var slipKind by remember { mutableStateOf("exchange") } // exchange | fancy
+    var slipOutcome by remember { mutableStateOf("YES") }
+    var slipFancyKind by remember { mutableStateOf("ballbyball") }
+    var slipPick by remember { mutableStateOf("DOT") }
+    var slipStake by remember { mutableStateOf(100) }
+    var fancyStatusMsg by remember { mutableStateOf<String?>(null) }
+
     val pctA = (probA * 100).roundToInt()
     val pctB = 100 - pctA
+    val decA = (1.0 / probA.coerceIn(0.05, 0.95))
+    val decB = (1.0 / (1.0 - probA).coerceIn(0.05, 0.95))
+    val bhavBackA = ((decA - 1.0) * 100).roundToInt().coerceAtLeast(3)
+    val bhavLayA = (bhavBackA + 3)
+    val bhavBackB = ((decB - 1.0) * 100).roundToInt().coerceAtLeast(3)
+    val bhavLayB = (bhavBackB + 3)
+
     Card(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -162,20 +189,154 @@ private fun MatchCard(
                 }
             }
 
-            TeamOddsRow(
-                name = "${match.teamAShort} ${match.scoreA}/${match.wicketsA}",
-                pct = pctA,
-                backOdds = linked?.backYes ?: (1.0 / probA.coerceIn(0.05, 0.95)),
-                barColor = Color(0xFF1A7A9A),
-                onClick = { onClickTeam("YES") }
-            )
-            TeamOddsRow(
-                name = "${match.teamBShort} ${match.scoreB}/${match.wicketsB}",
-                pct = pctB,
-                backOdds = linked?.backNo ?: (1.0 / (1.0 - probA).coerceIn(0.05, 0.95)),
-                barColor = Color(0xFF8B3A52),
-                onClick = { onClickTeam("NO") }
-            )
+            // Kingbr7-Style Sub-Tabs: Match Odds | Bookmaker | Fancy & Ball
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("matchodds" to "Match Odds", "bookmaker" to "Bookmaker", "fancy" to "Fancy & Ball").forEach { (id, lbl) ->
+                    val active = bookTab == id
+                    Surface(
+                        modifier = Modifier.weight(1f).clickable {
+                            bookTab = id
+                            slipLabel = null
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    ) {
+                        Box(modifier = Modifier.padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = lbl,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
+            when (bookTab) {
+                "matchodds" -> {
+                    ExchangeRunnerRow(
+                        name = "${match.teamAShort} ${match.scoreA}/${match.wicketsA}",
+                        pct = pctA,
+                        backOdds = linked?.backYes ?: decA,
+                        layOdds = linked?.layYes ?: (decA + 0.04),
+                        barColor = Color(0xFF1A7A9A),
+                        onBack = {
+                            slipKind = "exchange"; slipOutcome = "YES"; slipLabel = "BACK ${match.teamAShort} @ ${"%.2f".format(linked?.backYes ?: decA)}x"
+                        },
+                        onLay = {
+                            slipKind = "exchange"; slipOutcome = "NO"; slipLabel = "LAY ${match.teamAShort} @ ${"%.2f".format(linked?.layYes ?: (decA + 0.04))}x"
+                        }
+                    )
+                    ExchangeRunnerRow(
+                        name = "${match.teamBShort} ${match.scoreB}/${match.wicketsB}",
+                        pct = pctB,
+                        backOdds = linked?.backNo ?: decB,
+                        layOdds = decB + 0.04,
+                        barColor = Color(0xFF8B3A52),
+                        onBack = {
+                            slipKind = "exchange"; slipOutcome = "NO"; slipLabel = "BACK ${match.teamBShort} @ ${"%.2f".format(linked?.backNo ?: decB)}x"
+                        },
+                        onLay = {
+                            slipKind = "exchange"; slipOutcome = "YES"; slipLabel = "LAY ${match.teamBShort} @ ${"%.2f".format(decB + 0.04)}x"
+                        }
+                    )
+                }
+                "bookmaker" -> {
+                    BhavRunnerRow(
+                        name = match.teamA,
+                        backBhav = bhavBackA,
+                        layBhav = bhavLayA,
+                        onBack = { slipKind = "exchange"; slipOutcome = "YES"; slipLabel = "BM LAGAI ${match.teamAShort} @ $bhavBackA" },
+                        onLay = { slipKind = "exchange"; slipOutcome = "NO"; slipLabel = "BM KHAI ${match.teamAShort} @ $bhavLayA" },
+                    )
+                    BhavRunnerRow(
+                        name = match.teamB,
+                        backBhav = bhavBackB,
+                        layBhav = bhavLayB,
+                        onBack = { slipKind = "exchange"; slipOutcome = "NO"; slipLabel = "BM LAGAI ${match.teamBShort} @ $bhavBackB" },
+                        onLay = { slipKind = "exchange"; slipOutcome = "YES"; slipLabel = "BM KHAI ${match.teamBShort} @ $bhavLayB" },
+                    )
+                }
+                else -> {
+                    Text("Next Ball Live Prediction", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            Triple("DOT", "Dot 0", "2.35x"),
+                            Triple("1_TO_3", "1–3", "2.05x"),
+                            Triple("BOUNDARY", "4/6", "3.75x"),
+                            Triple("WICKET", "Wkt", "12x"),
+                        ).forEach { (pk, lbl, odds) ->
+                            FilledTonalButton(
+                                onClick = {
+                                    slipKind = "fancy"; slipFancyKind = "ballbyball"; slipPick = pk; slipLabel = "Next Ball: $lbl ($odds)"
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(2.dp)
+                            ) { Text("$lbl\n$odds", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilledTonalButton(
+                            onClick = { slipKind = "fancy"; slipFancyKind = "session"; slipPick = "NO"; slipLabel = "Session Line: NO (95)" },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = ManifoldCoralNo.copy(alpha = 0.16f))
+                        ) { Text("Session NO (95)", fontSize = 11.sp, color = ManifoldCoralNo, fontWeight = FontWeight.Bold) }
+                        FilledTonalButton(
+                            onClick = { slipKind = "fancy"; slipFancyKind = "session"; slipPick = "YES"; slipLabel = "Session Line: YES (105)" },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0xFF0EA5E9).copy(alpha = 0.16f))
+                        ) { Text("Session YES (105)", fontSize = 11.sp, color = Color(0xFF0284C7), fontWeight = FontWeight.Bold) }
+                    }
+                    fancyStatusMsg?.let { msg ->
+                        Text(msg, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ManifoldTealYes)
+                    }
+                }
+            }
+
+            // Inline Bet Slip directly beneath runner
+            slipLabel?.let { title ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF0EA5E9).copy(alpha = 0.1f),
+                    border = BorderStroke(1.dp, Color(0xFF0EA5E9).copy(alpha = 0.35f))
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Cancel", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable { slipLabel = null })
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(25, 50, 100, 250, 500).forEach { c ->
+                                FilledTonalButton(
+                                    onClick = { slipStake = c },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(0.dp)
+                                ) { Text("+$c", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                val st = slipStake.toDouble()
+                                if (slipKind == "fancy") {
+                                    scope.launch {
+                                        val msg = onFancyPlay(slipFancyKind, slipPick, st)
+                                        if (msg.isNotBlank()) fancyStatusMsg = msg
+                                        slipLabel = null
+                                    }
+                                } else {
+                                    onInlineExchangeBet(slipOutcome, st)
+                                    slipLabel = null
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                        ) {
+                            Text("Confirm Ṁ$slipStake", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
 
             if (match.recentBalls.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -216,25 +377,75 @@ private fun MatchCard(
 }
 
 @Composable
-private fun TeamOddsRow(name: String, pct: Int, backOdds: Double, barColor: Color, onClick: () -> Unit) {
-    Box(
+private fun ExchangeRunnerRow(
+    name: String,
+    pct: Int,
+    backOdds: Double,
+    layOdds: Double,
+    barColor: Color,
+    onBack: () -> Unit,
+    onLay: () -> Unit,
+) {
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .background(barColor.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .background(barColor.copy(alpha = 0.10f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("$pct%", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    text = "${"%.2f".format(backOdds)}x",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    color = Color(0xFF0284C7),
-                    modifier = Modifier.background(Color(0xFF0EA5E9).copy(alpha = 0.16f), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 2.dp)
-                )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(name, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Text("$pct%", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Surface(
+                modifier = Modifier.clickable(onClick = onBack),
+                shape = RoundedCornerShape(6.dp),
+                color = Color(0xFF0EA5E9).copy(alpha = 0.18f)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("${"%.2f".format(backOdds)}", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color(0xFF0284C7))
+                    Text("BACK", fontSize = 8.sp, color = Color(0xFF0284C7))
+                }
+            }
+            Surface(
+                modifier = Modifier.clickable(onClick = onLay),
+                shape = RoundedCornerShape(6.dp),
+                color = Color(0xFFF43F5E).copy(alpha = 0.18f)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("${"%.2f".format(layOdds)}", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color(0xFFE11D48))
+                    Text("LAY", fontSize = 8.sp, color = Color(0xFFE11D48))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BhavRunnerRow(
+    name: String,
+    backBhav: Int,
+    layBhav: Int,
+    onBack: () -> Unit,
+    onLay: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(name, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Surface(modifier = Modifier.clickable(onClick = onBack), shape = RoundedCornerShape(6.dp), color = Color(0xFF0EA5E9).copy(alpha = 0.2f)) {
+                Text("$backBhav LAGAI", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0284C7), modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+            }
+            Surface(modifier = Modifier.clickable(onClick = onLay), shape = RoundedCornerShape(6.dp), color = Color(0xFFF43F5E).copy(alpha = 0.2f)) {
+                Text("$layBhav KHAI", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFE11D48), modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
             }
         }
     }

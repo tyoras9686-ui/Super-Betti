@@ -518,6 +518,100 @@ class ArenaApiClient(
         if (!authToken.isNullOrBlank()) header("Authorization", "Bearer $authToken")
         else header("X-User-Id", userId)
 
+    suspend fun playCricketFancy(
+        matchId: String,
+        fancyKind: String,
+        pick: String,
+        stake: Double,
+    ): FancyPlayResult = withContext(Dispatchers.IO) {
+        withFallback(
+            remoteCall = {
+                val res = postJson("/api/cricket/matches/$matchId/fancy", JSONObject().apply {
+                    put("fancyKind", fancyKind)
+                    put("pick", pick)
+                    put("stake", stake)
+                })
+                FancyPlayResult(
+                    fancyKind = res.optString("fancyKind", fancyKind),
+                    pick = res.optString("pick", pick),
+                    result = res.optString("result", ""),
+                    multiplier = res.optDouble("multiplier", 0.0),
+                    payout = res.optDouble("payout", 0.0),
+                    newBalance = res.getJSONObject("user").getDouble("balance"),
+                )
+            },
+            localCall = { offline.playCricketFancy(userId, matchId, fancyKind, pick, stake) }
+        )
+    }
+
+    suspend fun playCardGame(
+        gameType: String,
+        pick: String,
+        stake: Double,
+    ): CardRoundResult = withContext(Dispatchers.IO) {
+        withFallback(
+            remoteCall = {
+                val res = postJson("/api/games/cards/play", JSONObject().apply {
+                    put("gameType", gameType)
+                    put("pick", pick)
+                    put("stake", stake)
+                })
+                parseCardResult(res)
+            },
+            localCall = { offline.playCardGame(userId, gameType, pick, stake) }
+        )
+    }
+
+    private fun parseCardObj(c: JSONObject?): CardItem? {
+        if (c == null) return null
+        return CardItem(
+            rank = c.optString("rank", "A"),
+            suitSymbol = c.optString("symbol", "♠"),
+            isRed = c.optString("color", "black") == "red",
+        )
+    }
+
+    private fun parseCardArr(arr: org.json.JSONArray?): List<CardItem> {
+        if (arr == null) return emptyList()
+        return List(arr.length()) { i -> parseCardObj(arr.optJSONObject(i))!! }
+    }
+
+    private fun parseCardResult(res: JSONObject): CardRoundResult {
+        val d = res.optJSONObject("details") ?: JSONObject()
+        val pA = d.optJSONObject("playerA")
+        val pB = d.optJSONObject("playerB")
+        val cardsA = when {
+            pA != null -> parseCardArr(pA.optJSONArray("cards"))
+            d.has("dragon") -> listOfNotNull(parseCardObj(d.optJSONObject("dragon")))
+            d.has("andarCards") -> parseCardArr(d.optJSONArray("andarCards")).takeLast(5)
+            d.has("card") -> listOfNotNull(parseCardObj(d.optJSONObject("card")))
+            else -> emptyList()
+        }
+        val cardsB = when {
+            pB != null -> parseCardArr(pB.optJSONArray("cards"))
+            d.has("tiger") -> listOfNotNull(parseCardObj(d.optJSONObject("tiger")))
+            d.has("baharCards") -> parseCardArr(d.optJSONArray("baharCards")).takeLast(5)
+            else -> emptyList()
+        }
+        return CardRoundResult(
+            gameType = res.optString("gameType", "teenpatti"),
+            pick = res.optString("pick", ""),
+            pickLabel = res.optString("pickLabel", res.optString("pick", "")),
+            winner = res.optString("winner", ""),
+            multiplier = res.optDouble("multiplier", 0.0),
+            payout = res.optDouble("payout", 0.0),
+            streakBonus = res.optDouble("streakBonus", 0.0),
+            cashbackEarned = res.optDouble("cashbackEarned", 0.0),
+            cardsA = cardsA,
+            cardsB = cardsB,
+            joker = parseCardObj(d.optJSONObject("joker")),
+            handNameA = pA?.optString("handName"),
+            handNameB = pB?.optString("handName"),
+            flipResult = if (d.has("flip")) d.optString("flip") else null,
+            newBalance = res.getJSONObject("user").getDouble("balance"),
+        )
+    }
+
     private fun getJson(path: String): JSONObject {
         val req = Request.Builder().url("$baseUrl$path").applyAuth().build()
         client.newCall(req).execute().use { resp ->

@@ -920,4 +920,220 @@ class OfflineArenaStore(context: Context) {
         }
         save()
     }
+
+    private data class DeckCard(
+        val rank: String,
+        val rankVal: Int,
+        val dtVal: Int,
+        val suitSymbol: String,
+        val isRed: Boolean,
+    ) {
+        fun toItem() = CardItem(rank, suitSymbol, isRed)
+    }
+
+    private fun shuffledDeck(): List<DeckCard> {
+        val suits = listOf(
+            "♠" to false,
+            "♥" to true,
+            "♦" to true,
+            "♣" to false,
+        )
+        val ranks = listOf(
+            Triple("A", 14, 1), Triple("2", 2, 2), Triple("3", 3, 3), Triple("4", 4, 4),
+            Triple("5", 5, 5), Triple("6", 6, 6), Triple("7", 7, 7), Triple("8", 8, 8),
+            Triple("9", 9, 9), Triple("10", 10, 10), Triple("J", 11, 11), Triple("Q", 12, 12), Triple("K", 13, 13),
+        )
+        val deck = mutableListOf<DeckCard>()
+        for ((sym, red) in suits) {
+            for ((r, rv, dv) in ranks) {
+                deck.add(DeckCard(r, rv, dv, sym, red))
+            }
+        }
+        return deck.shuffled()
+    }
+
+    private fun evalTeenpattiHand(cards: List<DeckCard>): Pair<Int, Pair<String, List<Double>>> {
+        val vals = cards.map { it.rankVal }.sortedDescending()
+        val isFlush = cards[0].suitSymbol == cards[1].suitSymbol && cards[1].suitSymbol == cards[2].suitSymbol
+        val seqHigh = when {
+            vals[0] == 14 && vals[1] == 3 && vals[2] == 2 -> 13.5
+            vals[0] - 1 == vals[1] && vals[1] - 1 == vals[2] -> vals[0].toDouble()
+            else -> 0.0
+        }
+        return when {
+            vals[0] == vals[1] && vals[1] == vals[2] -> 6 to ("Trail (Trio)" to listOf(vals[0].toDouble()))
+            isFlush && seqHigh > 0.0 -> 5 to ("Pure Sequence" to listOf(seqHigh))
+            seqHigh > 0.0 -> 4 to ("Sequence" to listOf(seqHigh))
+            isFlush -> 3 to ("Color" to vals.map { it.toDouble() })
+            vals[0] == vals[1] || vals[1] == vals[2] -> {
+                val pr = vals[1].toDouble()
+                val odd = (if (vals[0] == vals[1]) vals[2] else vals[0]).toDouble()
+                2 to ("Pair" to listOf(pr, odd))
+            }
+            else -> 1 to ("High Card" to vals.map { it.toDouble() })
+        }
+    }
+
+    private fun settleLocalRound(u: JSONObject, stake: Double, basePayout: Double, mult: Double, favGame: String): Triple<Double, Double, Double> {
+        val isWin = mult >= 1.0
+        val streak = if (isWin) u.optInt("winStreak", 0) + 1 else 0
+        u.put("winStreak", streak)
+        val streakBonus = if (isWin && streak >= 3) ((basePayout * 0.05) * 100).roundToInt() / 100.0 else 0.0
+        val finalPay = min(25000.0, ((basePayout + streakBonus) * 100).roundToInt() / 100.0)
+        val cb = if (finalPay < stake) (((stake - finalPay) * 0.08) * 100).roundToInt() / 100.0 else 0.0
+        u.put("cashbackVault", u.optDouble("cashbackVault", 0.0) + cb)
+        u.put("balance", u.getDouble("balance") - stake + finalPay)
+        u.put("totalWagered", u.optDouble("totalWagered", 0.0) + stake)
+        u.put("totalWon", u.optDouble("totalWon", 0.0) + finalPay)
+        u.put("roundsCount", u.optInt("roundsCount", 0) + 1)
+        if (isWin) u.put("winsCount", u.optInt("winsCount", 0) + 1)
+        u.put("favoriteGame", favGame)
+        save()
+        return Triple(finalPay, streakBonus, cb)
+    }
+
+    fun playCricketFancy(userId: String, matchId: String, fancyKind: String, pick: String, stake: Double): FancyPlayResult {
+        val u = findUserObj(userId)
+        val bal = u.getDouble("balance")
+        if (stake < 10.0) throw IllegalStateException("Minimum Fancy stake is 10 CC")
+        if (bal < stake) throw IllegalStateException("Insufficient Curiosity Coins")
+        val roll = Random.nextDouble()
+        val (result, mult) = when (fancyKind) {
+            "ballbyball" -> {
+                val outcome = when {
+                    roll < 0.06 -> "WICKET"
+                    roll < 0.25 -> "BOUNDARY"
+                    roll < 0.65 -> "1_TO_3"
+                    else -> "DOT"
+                }
+                val m = mapOf("DOT" to 2.35, "1_TO_3" to 2.05, "BOUNDARY" to 3.75, "WICKET" to 12.0)[outcome] ?: 0.0
+                outcome to (if (pick == outcome) m else 0.0)
+            }
+            "oddeven" -> {
+                val outcome = if (roll < 0.485) "ODD" else "EVEN"
+                outcome to (if (pick == outcome) 1.92 else 0.0)
+            }
+            else -> {
+                val hitYes = roll < 0.49
+                val won = (pick == "YES" && hitYes) || (pick == "NO" && !hitYes)
+                (if (hitYes) "LINE_YES" else "LINE_NO") to (if (won) (if (pick == "YES") 2.05 else 1.95) else 0.0)
+            }
+        }
+        val basePay = ((stake * mult) * 100).roundToInt() / 100.0
+        val (finalPay, _, _) = settleLocalRound(u, stake, basePay, mult, "cricket")
+        return FancyPlayResult(fancyKind, pick, result, mult, finalPay, u.getDouble("balance"))
+    }
+
+    fun playCardGame(userId: String, gameType: String, pick: String, stake: Double): CardRoundResult {
+        val u = findUserObj(userId)
+        val bal = u.getDouble("balance")
+        if (stake < 1.0) throw IllegalStateException("Stake must be >= 1 CC")
+        if (bal < stake) throw IllegalStateException("Insufficient Curiosity Coins")
+        val deck = shuffledDeck()
+        return when (gameType) {
+            "teenpatti" -> {
+                val a = deck.subList(0, 3)
+                val b = deck.subList(3, 6)
+                val (lvlA, pairA) = evalTeenpattiHand(a)
+                val (lvlB, pairB) = evalTeenpattiHand(b)
+                var cmp = lvlA.compareTo(lvlB)
+                if (cmp == 0) {
+                    val ka = pairA.second
+                    val kb = pairB.second
+                    for (i in 0 until max(ka.size, kb.size)) {
+                        val c = (ka.getOrNull(i) ?: 0.0).compareTo(kb.getOrNull(i) ?: 0.0)
+                        if (c != 0) { cmp = c; break }
+                    }
+                }
+                val winner = when { cmp > 0 -> "PLAYER_A"; cmp < 0 -> "PLAYER_B"; else -> "TIE" }
+                val ppMults = mapOf(6 to 30.0, 5 to 14.0, 4 to 5.5, 3 to 3.5, 2 to 2.0, 1 to 0.0)
+                val mult = when (pick) {
+                    "PAIR_PLUS_A" -> ppMults[lvlA] ?: 0.0
+                    "PAIR_PLUS_B" -> ppMults[lvlB] ?: 0.0
+                    "TIE" -> if (winner == "TIE") 24.0 else 0.0
+                    else -> if (pick == winner) 1.94 else 0.0
+                }
+                val (pay, sb, cb) = settleLocalRound(u, stake, stake * mult, mult, "teenpatti")
+                CardRoundResult(
+                    gameType = "teenpatti", pick = pick, pickLabel = pick.replace('_', ' '), winner = winner,
+                    multiplier = mult, payout = pay, streakBonus = sb, cashbackEarned = cb,
+                    cardsA = a.map { it.toItem() }, cardsB = b.map { it.toItem() },
+                    handNameA = pairA.first, handNameB = pairB.first, newBalance = u.getDouble("balance"),
+                )
+            }
+            "andarbahar" -> {
+                val joker = deck[0]
+                val andar = mutableListOf<DeckCard>()
+                val bahar = mutableListOf<DeckCard>()
+                var winner = "ANDAR"
+                for (i in 1 until deck.size) {
+                    val c = deck[i]
+                    if (i % 2 == 1) { andar.add(c); if (c.rank == joker.rank) { winner = "ANDAR"; break } }
+                    else { bahar.add(c); if (c.rank == joker.rank) { winner = "BAHAR"; break } }
+                }
+                val mult = when {
+                    pick == "ANDAR" && winner == "ANDAR" -> 1.88
+                    pick == "BAHAR" && winner == "BAHAR" -> 1.98
+                    pick == "JOKER_LOW" && joker.dtVal <= 6 -> 2.05
+                    pick == "JOKER_7" && joker.dtVal == 7 -> 11.0
+                    pick == "JOKER_HIGH" && joker.dtVal >= 8 -> 2.05
+                    else -> 0.0
+                }
+                val (pay, sb, cb) = settleLocalRound(u, stake, stake * mult, mult, "andarbahar")
+                CardRoundResult(
+                    gameType = "andarbahar", pick = pick, pickLabel = pick.replace('_', ' '), winner = winner,
+                    multiplier = mult, payout = pay, streakBonus = sb, cashbackEarned = cb,
+                    cardsA = andar.takeLast(5).map { it.toItem() }, cardsB = bahar.takeLast(5).map { it.toItem() },
+                    joker = joker.toItem(), newBalance = u.getDouble("balance"),
+                )
+            }
+            "dragontiger" -> {
+                val dragon = deck[0]
+                val tiger = deck[1]
+                val winner = when { dragon.dtVal > tiger.dtVal -> "DRAGON"; tiger.dtVal > dragon.dtVal -> "TIGER"; else -> "TIE" }
+                val mult = when (pick) {
+                    "TIE" -> if (winner == "TIE") 11.0 else 0.0
+                    "DRAGON" -> if (winner == "DRAGON") 1.94 else if (winner == "TIE") 0.5 else 0.0
+                    "TIGER" -> if (winner == "TIGER") 1.94 else if (winner == "TIE") 0.5 else 0.0
+                    "DRAGON_RED" -> if (dragon.isRed) 1.92 else 0.0
+                    "DRAGON_BLACK" -> if (!dragon.isRed) 1.92 else 0.0
+                    else -> 0.0
+                }
+                val (pay, sb, cb) = settleLocalRound(u, stake, stake * mult, mult, "dragontiger")
+                CardRoundResult(
+                    gameType = "dragontiger", pick = pick, pickLabel = pick.replace('_', ' '), winner = winner,
+                    multiplier = mult, payout = pay, streakBonus = sb, cashbackEarned = cb,
+                    cardsA = listOf(dragon.toItem()), cardsB = listOf(tiger.toItem()), newBalance = u.getDouble("balance"),
+                )
+            }
+            "lucky7" -> {
+                val card = deck[0]
+                val zone = when { card.dtVal < 7 -> "LOW_7"; card.dtVal > 7 -> "HIGH_7"; else -> "EXACT_7" }
+                val mult = when {
+                    pick == zone -> if (zone == "EXACT_7") 11.0 else 1.94
+                    pick == "RED" && card.isRed -> 1.94
+                    pick == "BLACK" && !card.isRed -> 1.94
+                    pick == "ODD" && card.dtVal % 2 == 1 -> 1.94
+                    pick == "EVEN" && card.dtVal % 2 == 0 -> 1.94
+                    else -> 0.0
+                }
+                val (pay, sb, cb) = settleLocalRound(u, stake, stake * mult, mult, "lucky7")
+                CardRoundResult(
+                    gameType = "lucky7", pick = pick, pickLabel = pick.replace('_', ' '), winner = zone,
+                    multiplier = mult, payout = pay, streakBonus = sb, cashbackEarned = cb,
+                    cardsA = listOf(card.toItem()), newBalance = u.getDouble("balance"),
+                )
+            }
+            else -> {
+                val flip = if (Random.nextDouble() < 0.5) "HEADS" else "TAILS"
+                val mult = if (pick == flip) 1.94 else 0.0
+                val (pay, sb, cb) = settleLocalRound(u, stake, stake * mult, mult, "coinflip")
+                CardRoundResult(
+                    gameType = "coinflip", pick = pick, pickLabel = pick, winner = flip,
+                    multiplier = mult, payout = pay, streakBonus = sb, cashbackEarned = cb,
+                    flipResult = flip, newBalance = u.getDouble("balance"),
+                )
+            }
+        }
+    }
 }

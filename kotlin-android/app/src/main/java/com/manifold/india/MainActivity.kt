@@ -184,6 +184,20 @@ fun ManifoldIndiaApp() {
                                 runCatching { api.simulateBall(matchId, outcome); refreshAll() }
                             }
                         },
+                        onFancyBet = { matchId, fKind, pick, amt ->
+                            runCatching {
+                                val res = api.playCricketFancy(matchId, fKind, pick, amt)
+                                user = user?.copy(balance = res.newBalance)
+                                refreshAll()
+                                val msg = if (res.payout > 0) "Won +Ṁ${res.payout.toInt()} (${res.multiplier}x)" else "Result: ${res.result} • 8% Coinback added"
+                                snackbarHostState.showSnackbar(msg)
+                                msg
+                            }.getOrElse {
+                                val m = it.message ?: "Fancy failed"
+                                snackbarHostState.showSnackbar(m)
+                                m
+                            }
+                        },
                         onBet = { mkt, outcome, amt ->
                             scope.launch {
                                 runCatching {
@@ -225,11 +239,12 @@ fun ManifoldIndiaApp() {
                                 0 to tr(lang, "spin"),
                                 1 to tr(lang, "aviator"),
                                 2 to tr(lang, "mines"),
+                                3 to tr(lang, "cards"),
                             ).forEach { (idx, label) ->
                                 FilterChip(
                                     selected = gameSubTab == idx,
                                     onClick = { gameSubTab = idx },
-                                    label = { Text(label, fontSize = 12.sp) },
+                                    label = { Text(label, fontSize = 11.sp, maxLines = 1) },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -274,7 +289,7 @@ fun ManifoldIndiaApp() {
                                     }
                                 }
                             )
-                            else -> MinesScreen(
+                            2 -> MinesScreen(
                                 onStart = { s, m -> api.startMines(s, m) },
                                 onReveal = { t ->
                                     val res = api.revealMine(t)
@@ -284,6 +299,14 @@ fun ManifoldIndiaApp() {
                                 onCashout = {
                                     val res = api.cashoutMines()
                                     refreshAll()
+                                    res
+                                },
+                                onError = { msg -> snackbarHostState.showSnackbar(msg) }
+                            )
+                            else -> CardTablesScreen(
+                                onPlayCard = { gType, pick, stake ->
+                                    val res = api.playCardGame(gType, pick, stake)
+                                    user = user?.copy(balance = res.newBalance)
                                     res
                                 },
                                 onError = { msg -> snackbarHostState.showSnackbar(msg) }

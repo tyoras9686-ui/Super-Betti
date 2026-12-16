@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Download, Grid3X3, Moon, PlusCircle, Shield, SlidersHorizontal, Sun, TrendingUp, Trophy, UserCircle2, Users, X } from 'lucide-react'
+import { Download, Grid3X3, Moon, PlusCircle, Shield, SlidersHorizontal, Spade, Sun, TrendingUp, Trophy, UserCircle2, Users, X } from 'lucide-react'
 import { APK_DOWNLOAD_URL, callApi, subscribeLiveUpdates } from './apiClient'
 import { AccountModal } from './components/AccountModal'
 import { AdminDashboard } from './components/AdminDashboard'
 import { AviatorGame } from './components/AviatorGame'
 import { BetModal } from './components/BetModal'
+import { CardTablesGame } from './components/CardTablesGame'
 import { FeedContractCard } from './components/FeedContractCard'
 import { MinesGame } from './components/MinesGame'
 import { PlayTogetherPanel } from './components/PlayTogetherPanel'
@@ -167,6 +168,37 @@ export function App() {
     await refreshData()
   }
 
+  async function handleQuickExchangeBet({ marketId, outcome, amount, label }) {
+    try {
+      const res = await api(`/api/markets/${marketId}/bet`, {
+        method: 'POST',
+        body: { outcome, amount },
+      })
+      toast(`${label || outcome}: +${res.shares.toFixed(1)} shares`)
+      await refreshData()
+    } catch (err) {
+      toast(err.message, true)
+    }
+  }
+
+  async function handleFancyBet({ matchId, fancyKind, pick, stake }) {
+    try {
+      const res = await api(`/api/cricket/matches/${matchId}/fancy`, {
+        method: 'POST',
+        body: { fancyKind, pick, stake },
+      })
+      if (res.user) setUser(res.user)
+      if (res.payout > 0) {
+        toast(`Fancy Won +Ṁ${Math.round(res.payout)} (${res.multiplier}x)!`)
+      } else {
+        toast(`Result: ${res.result} • 8% Coinback added`, true)
+      }
+      await refreshData()
+    } catch (err) {
+      toast(err.message, true)
+    }
+  }
+
   async function handleRefill() {
     try {
       const res = await api('/api/me/refill', { method: 'POST' })
@@ -261,14 +293,35 @@ export function App() {
                   {t(lang, 'liveMatchBtn')}
                 </button>
               </div>
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
+                {[
+                  ['cricket', 'Cricket Live'],
+                  ['cards', 'Teenpatti & Cards'],
+                  ['spin', 'Spin & Win'],
+                  ['aviator', 'Aviator'],
+                  ['mines', 'Mines'],
+                  ['together', 'Rooms'],
+                ].map(([tid, label]) => (
+                  <button
+                    key={tid}
+                    onClick={() => setActiveTab(tid)}
+                    className="shrink-0 rounded-full border border-ink-200 bg-canvas-0 px-3 py-1 text-xs font-bold text-ink-800 hover:border-primary-500 hover:text-primary-600"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 {matches.slice(0, 2).map((m) => (
                   <SportsMatchCard
                     key={m.id}
                     match={m}
                     market={matchMarketMap[m.id]}
+                    compact
                     onSimBall={handleSimBall}
                     onOpenBet={(market, outcome) => setBetModal({ market, outcome })}
+                    onQuickExchangeBet={handleQuickExchangeBet}
+                    onFancyBet={handleFancyBet}
                   />
                 ))}
               </div>
@@ -304,8 +357,11 @@ export function App() {
                     key={m.id}
                     match={m}
                     market={matchMarketMap[m.id]}
+                    compact
                     onSimBall={handleSimBall}
                     onOpenBet={(market, outcome) => setBetModal({ market, outcome })}
+                    onQuickExchangeBet={handleQuickExchangeBet}
+                    onFancyBet={handleFancyBet}
                   />
                 ))}
               </div>
@@ -357,6 +413,10 @@ export function App() {
 
           {activeTab === 'mines' && (
             <MinesGame api={api} onUserUpdate={setUser} onToast={toast} />
+          )}
+
+          {activeTab === 'cards' && (
+            <CardTablesGame api={api} user={user} onUserUpdate={setUser} onToast={toast} />
           )}
 
           {activeTab === 'together' && (
@@ -540,6 +600,7 @@ export function App() {
             </div>
             <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
               {[
+                ['cards', t(lang, 'cards'), Spade],
                 ['mines', t(lang, 'mines'), Grid3X3],
                 ['sharemarket', t(lang, 'sharemarket'), TrendingUp],
                 ['together', t(lang, 'together'), Users],
@@ -685,7 +746,7 @@ export function App() {
 
       {toastMsg && (
         <div
-          className={`fixed bottom-16 right-4 z-50 rounded-xl px-4 py-2.5 text-sm font-semibold text-white shadow-lg lg:bottom-5 ${
+          className={`fixed bottom-20 right-4 z-[60] rounded-xl px-4 py-2.5 text-sm font-semibold text-white shadow-lg lg:bottom-6 ${
             toastMsg.isError ? 'bg-no-600' : 'bg-primary-600'
           }`}
         >

@@ -6,13 +6,21 @@ export const APK_DOWNLOAD_URL =
   typeof window !== 'undefined' &&
   (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
     ? '/downloads/superbetti.apk'
-    : 'https://github.com/tyoras9686-ui/Super-Betti/releases/latest/download/superbetti.apk'
+    : 'https://github.com/tyoras9686-ui/Super-Betti/raw/main/superbetti.apk'
 
 let modePromise = null
 
 export async function detectBackendMode() {
   if (!modePromise) {
     modePromise = (async () => {
+      if (
+        !REMOTE_BASE &&
+        typeof window !== 'undefined' &&
+        (window.location.hostname.endsWith('.web.app') ||
+          window.location.hostname.endsWith('.firebaseapp.com'))
+      ) {
+        return 'local'
+      }
       try {
         const ctrl = new AbortController()
         const timer = setTimeout(() => ctrl.abort(), 1200)

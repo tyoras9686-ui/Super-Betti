@@ -24,9 +24,9 @@ service cloud.firestore {
     //   - users/{uid}:
     //       Private account & wallet doc. Owner/admin read; restricted
     //       self-create (role='player', status='active', balance=2500,
-    //       is_bot=false, totalWagered=0, totalWon=0); owner may update ONLY
-    //       safe profile fields (`displayName`, `bio`, `preferredLang`,
-    //       `avatarUrl`, `updatedAt`).
+    //       is_bot=false, totalWagered=0, totalWon=0, cashbackVault=0,
+    //       winStreak=0); owner may update ONLY safe profile fields
+    //       (`displayName`, `bio`, `preferredLang`, `avatarUrl`, `updatedAt`).
     //   - player_profiles/{playerId}:
     //       Public non-PII directory for Play-by-ID lookup & leaderboards.
     //       Public read; authenticated owner create/update of safe display
@@ -190,6 +190,28 @@ service cloud.firestore {
                 && isValidRoomMemberItem(members[members.size() - 1])));
     }
 
+    function isValidRoomPlayItem(item) {
+      return item is map
+        && item.keys().hasOnly(['id', 'userId', 'playerId', 'displayName', 'pick', 'stake', 'multiplier', 'payout', 'createdAt'])
+        && (!('id' in item) || (item.id is string && item.id.size() >= 1 && item.id.size() <= 128))
+        && (!('userId' in item) || (item.userId is string && item.userId.size() >= 1 && item.userId.size() <= 128))
+        && (!('playerId' in item) || isValidPlayerId(item.playerId))
+        && (!('displayName' in item) || (item.displayName is string && item.displayName.size() >= 1 && item.displayName.size() <= 40))
+        && (!('pick' in item) || (item.pick is string && item.pick.size() >= 0 && item.pick.size() <= 40))
+        && (!('stake' in item) || (item.stake is number && item.stake >= 0 && item.stake <= 1000000))
+        && (!('multiplier' in item) || (item.multiplier is number && item.multiplier >= 0 && item.multiplier <= 10000))
+        && (!('payout' in item) || (item.payout is number && item.payout >= 0 && item.payout <= 10000000))
+        && (!('createdAt' in item) || isValidTimeVal(item.createdAt));
+    }
+
+    function isValidRoomPlays(plays) {
+      return plays is list
+        && plays.size() <= 50
+        && (plays.size() == 0
+            || (isValidRoomPlayItem(plays[0])
+                && isValidRoomPlayItem(plays[plays.size() - 1])));
+    }
+
     // ===============================================================
     // Domain Validators
     // ===============================================================
@@ -212,6 +234,10 @@ service cloud.firestore {
         'role',
         'totalWagered',
         'totalWon',
+        'cashbackVault',
+        'cashback_vault',
+        'winStreak',
+        'win_streak',
         'lastRefillAt',
         'lastActiveAt',
         'sessionStartedAt',
@@ -260,6 +286,18 @@ service cloud.firestore {
         && request.resource.data.totalWagered == 0
         && request.resource.data.totalWon is number
         && request.resource.data.totalWon == 0
+        && (!('cashbackVault' in request.resource.data)
+            || (request.resource.data.cashbackVault is number
+                && request.resource.data.cashbackVault == 0))
+        && (!('cashback_vault' in request.resource.data)
+            || (request.resource.data.cashback_vault is number
+                && request.resource.data.cashback_vault == 0))
+        && (!('winStreak' in request.resource.data)
+            || (request.resource.data.winStreak is number
+                && request.resource.data.winStreak == 0))
+        && (!('win_streak' in request.resource.data)
+            || (request.resource.data.win_streak is number
+                && request.resource.data.win_streak == 0))
         && isValidTimeVal(request.resource.data.createdAt)
         && isValidOptionalTime('updatedAt')
         && isValidOptionalTime('lastRefillAt')
@@ -295,6 +333,10 @@ service cloud.firestore {
         'is_bot',
         'totalWagered',
         'totalWon',
+        'cashbackVault',
+        'cashback_vault',
+        'winStreak',
+        'win_streak',
         'lastRefillAt',
         'lastActiveAt',
         'sessionStartedAt',
@@ -336,6 +378,10 @@ service cloud.firestore {
         'role',
         'totalWagered',
         'totalWon',
+        'cashbackVault',
+        'cashback_vault',
+        'winStreak',
+        'win_streak',
         'lastRefillAt',
         'lastActiveAt',
         'sessionStartedAt',
@@ -359,6 +405,10 @@ service cloud.firestore {
         && isValidOptionalRange('balance', 0, 100000000)
         && isValidOptionalRange('totalWagered', 0, 1000000000)
         && isValidOptionalRange('totalWon', 0, 1000000000)
+        && isValidOptionalRange('cashbackVault', 0, 100000000)
+        && isValidOptionalRange('cashback_vault', 0, 100000000)
+        && isValidOptionalRange('winStreak', 0, 100000)
+        && isValidOptionalRange('win_streak', 0, 100000)
         && isValidOptionalTime('createdAt')
         && isValidOptionalTime('updatedAt');
     }
@@ -376,6 +426,8 @@ service cloud.firestore {
         'totalWon',
         'wins',
         'losses',
+        'cashbackVault',
+        'winStreak',
         'isOnline',
         'lastRoomCode',
         'createdAt',
@@ -397,6 +449,8 @@ service cloud.firestore {
         && isValidOptionalRange('totalWon', 0, 1000000000)
         && isValidOptionalRange('wins', 0, 1000000)
         && isValidOptionalRange('losses', 0, 1000000)
+        && isValidOptionalRange('cashbackVault', 0, 100000000)
+        && isValidOptionalRange('winStreak', 0, 100000)
         && isValidOptionalBool('isOnline')
         && (!('lastRoomCode' in request.resource.data)
             || request.resource.data.lastRoomCode == ''
@@ -421,6 +475,8 @@ service cloud.firestore {
         'totalWon',
         'wins',
         'losses',
+        'cashbackVault',
+        'winStreak',
         'isOnline',
         'lastRoomCode',
         'createdAt'
@@ -639,7 +695,11 @@ service cloud.firestore {
         'hostDisplayName',
         'title',
         'category',
+        'gameType',
+        'entryStake',
+        'maxPlayers',
         'members',
+        'plays',
         'status',
         'mode',
         'matchId',
@@ -668,8 +728,15 @@ service cloud.firestore {
         && validStringLength('title', 1, 80)
         && (!('category' in request.resource.data)
             || (request.resource.data.category is string
-                && request.resource.data.category in ['cricket', 'sharemarket', 'curiosity', 'games', 'general']))
+                && request.resource.data.category in ['cricket', 'sharemarket', 'curiosity', 'games', 'general', 'spin', 'aviator', 'mines']))
+        && (!('gameType' in request.resource.data)
+            || (request.resource.data.gameType is string
+                && request.resource.data.gameType in ['cricket', 'spin', 'aviator', 'mines']))
+        && isValidOptionalRange('entryStake', 5, 5000)
+        && isValidOptionalRange('maxPlayers', 2, 100)
         && isValidRoomMembers(request.resource.data.members)
+        && (!('plays' in request.resource.data)
+            || isValidRoomPlays(request.resource.data.plays))
         && (!('status' in request.resource.data)
             || (request.resource.data.status is string
                 && request.resource.data.status in ['open', 'active', 'locked', 'closed', 'finished']))
@@ -799,7 +866,11 @@ service cloud.firestore {
                         && (!('wins' in request.resource.data)
                             || request.resource.data.wins == 0)
                         && (!('losses' in request.resource.data)
-                            || request.resource.data.losses == 0))
+                            || request.resource.data.losses == 0)
+                        && (!('cashbackVault' in request.resource.data)
+                            || request.resource.data.cashbackVault == 0)
+                        && (!('winStreak' in request.resource.data)
+                            || request.resource.data.winStreak == 0))
         || (isAdmin() && isValidPlayerProfile(playerId));
       allow update: if (isActiveAccount()
                         && resource.data.ownerUid == request.auth.uid

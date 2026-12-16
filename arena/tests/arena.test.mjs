@@ -14,6 +14,11 @@ import {
   rollSpinWheel,
   simulateBankrollStrategy,
 } from '../src/games.mjs'
+import {
+  compareTeenpattiHands,
+  evaluateTeenpattiHand,
+  rollCardGameRound,
+} from '../src/cards.mjs'
 import { createArenaApp } from '../src/server.mjs'
 
 async function startTestServer() {
@@ -445,7 +450,84 @@ test('End-to-end HTTP API: Cricket, No-Politics guard, Spin, Aviator, Mines, Bot
     })
     assert.equal(playInRoom.status, 200)
     assert.equal(playInRoom.data.room.plays.length, 1)
+
+    // 15. Cricket Exchange Book + Bookmaker Bhav + Fancy Ball-by-Ball API
+    const mList = await req('/api/cricket/matches')
+    assert.equal(mList.status, 200)
+    assert.ok(mList.data.matches.length >= 1)
+    assert.ok(mList.data.matches[0].exchangeBook?.matchOdds?.runners?.length === 2)
+
+    const bookRes = await req(`/api/cricket/matches/${mList.data.matches[0].id}/book`)
+    assert.equal(bookRes.status, 200)
+    assert.equal(bookRes.data.book.matchOdds.runners.length, 2)
+    assert.equal(bookRes.data.book.matchOdds.runners[0].back.length, 3)
+    assert.equal(bookRes.data.book.bookmaker.runners.length, 2)
+    assert.ok(bookRes.data.book.fancyMarkets.length >= 3)
+
+    const fancyPlay = await req(`/api/cricket/matches/${mList.data.matches[0].id}/fancy`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bioLogin.data.token}` },
+      body: { fancyKind: 'ballbyball', pick: 'DOT', stake: 50 },
+    })
+    assert.equal(fancyPlay.status, 200)
+    assert.ok(['DOT', '1_TO_3', 'BOUNDARY', 'WICKET'].includes(fancyPlay.data.result))
+
+    // 16. Indian Table & Card Games API (Teenpatti, Andar Bahar, Dragon Tiger, Lucky 7, Coin Flip)
+    const catalog = await req('/api/games/cards/catalog')
+    assert.equal(catalog.status, 200)
+    assert.ok(catalog.data.games.teenpatti && catalog.data.games.andarbahar && catalog.data.games.dragontiger)
+
+    for (const [gt, pk] of [
+      ['teenpatti', 'PLAYER_A'],
+      ['andarbahar', 'ANDAR'],
+      ['dragontiger', 'DRAGON'],
+      ['lucky7', 'HIGH_7'],
+      ['coinflip', 'HEADS'],
+    ]) {
+      const cardRes = await req('/api/games/cards/play', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${bioLogin.data.token}` },
+        body: { gameType: gt, pick: pk, stake: 25 },
+      })
+      assert.equal(cardRes.status, 200)
+      assert.ok(cardRes.data.fairness.serverSeedHash.length === 64)
+    }
+
+    const cardsHist = await req('/api/games/cards/history?gameType=teenpatti')
+    assert.equal(cardsHist.status, 200)
+    assert.ok(cardsHist.data.recentRounds.length >= 1)
   } finally {
     await srv.close()
   }
+})
+
+test('Teenpatti 3-card evaluator ranks Trail > Pure Sequence > Sequence > Color > Pair > High Card', () => {
+  const c = (rank, rankVal, suit) => ({ rank, rankVal, suit, dtVal: rankVal === 14 ? 1 : rankVal, symbol: suit, color: suit === 'H' ? 'red' : 'black' })
+  const trail = evaluateTeenpattiHand([c('7', 7, 'S'), c('7', 7, 'H'), c('7', 7, 'D')])
+  const pureSeq = evaluateTeenpattiHand([c('A', 14, 'S'), c('2', 2, 'S'), c('3', 3, 'S')])
+  const seq = evaluateTeenpattiHand([c('Q', 12, 'S'), c('K', 13, 'H'), c('A', 14, 'D')])
+  const color = evaluateTeenpattiHand([c('K', 13, 'H'), c('9', 9, 'H'), c('4', 4, 'H')])
+  const pair = evaluateTeenpattiHand([c('J', 11, 'S'), c('J', 11, 'D'), c('5', 5, 'C')])
+  const high = evaluateTeenpattiHand([c('A', 14, 'S'), c('9', 9, 'D'), c('2', 2, 'C')])
+
+  assert.equal(trail.level, 6)
+  assert.equal(pureSeq.level, 5)
+  assert.equal(seq.level, 4)
+  assert.equal(color.level, 3)
+  assert.equal(pair.level, 2)
+  assert.equal(high.level, 1)
+  assert.equal(compareTeenpattiHands(trail, pureSeq), 1)
+  assert.equal(compareTeenpattiHands(pureSeq, seq), 1)
+  assert.equal(compareTeenpattiHands(color, pair), 1)
+
+  const deterministicAndar = rollCardGameRound({
+    gameType: 'andarbahar',
+    pick: 'ANDAR',
+    stake: 100,
+    serverSeed: 'test-seed-123',
+    clientSeed: 'cli',
+    nonce: 1,
+  })
+  assert.ok(['ANDAR', 'BAHAR'].includes(deterministicAndar.winner))
+  assert.ok(deterministicAndar.details.joker.rank.length >= 1)
 })

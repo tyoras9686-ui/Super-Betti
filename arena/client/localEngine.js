@@ -1,8 +1,11 @@
+import { CARD_GAMES_CATALOG, rollCardGameRound } from '../src/cards.mjs'
+import { buildCricketExchangeBook, resolveCricketFancyRound } from '../src/exchange.mjs'
+
 /**
  * Self-contained browser runtime engine for static hosting (Firebase Hosting)
  * when no remote Node API server (VITE_API_BASE) is attached yet.
- * Uses the exact same Manifold CPMM math, Spin/Aviator/Mines formulas, and
- * realistic Indian player profiles.
+ * Uses the exact same Manifold CPMM math, Spin/Aviator/Mines/Card formulas,
+ * Exchange/Bookmaker/Fancy books, and realistic Indian player profiles.
  */
 
 const STORAGE_KEY = 'super_betti_local_v1'
@@ -492,6 +495,42 @@ class LocalBrowserEngine {
     }
   }
 
+  settleLocalInstantRound(user, gameType, stake, basePayout, multiplier, details, extra = {}) {
+    const isWin = multiplier >= 1.0
+    user.winStreak = isWin ? (user.winStreak || 0) + 1 : 0
+    const streakBonus = isWin && user.winStreak >= 3 ? Math.round(basePayout * 0.05 * 100) / 100 : 0
+    const payout = Math.min(25000, Math.round((basePayout + streakBonus) * 100) / 100)
+    const cashbackEarned = payout < stake ? Math.round((stake - payout) * 0.08 * 100) / 100 : 0
+    user.cashbackVault = Math.round(((user.cashbackVault || 0) + cashbackEarned) * 100) / 100
+    user.balance = user.balance - stake + payout
+    user.totalWagered = (user.totalWagered || 0) + stake
+    user.totalWon = (user.totalWon || 0) + payout
+    user.lastActiveAt = Date.now()
+    this.db.gameRounds.unshift({
+      id: `${gameType}-${Date.now().toString(36)}`,
+      user_id: user.id,
+      display_name: user.displayName,
+      game_type: gameType,
+      stake,
+      payout,
+      multiplier,
+      details_json: JSON.stringify(details),
+      created_at: Date.now(),
+    })
+    this.save()
+    return {
+      ...extra,
+      roundId: this.db.gameRounds[0].id,
+      stake,
+      payout,
+      multiplier,
+      streakBonus,
+      cashbackEarned,
+      netProfit: Math.round((payout - stake) * 100) / 100,
+      user,
+    }
+  }
+
   advanceBall(matchId, forced) {
     const m = this.db.matches.find((x) => x.id === matchId)
     if (!m || m.status !== 'LIVE') return null
@@ -837,9 +876,61 @@ class LocalBrowserEngine {
           const ballsLeft = Math.max(1, 120 - m.balls_b)
           const rrr = m.innings === 2 && m.target ? Number((Math.max(0, m.target - m.score_b) / (ballsLeft / 6)).toFixed(2)) : null
           const projectedScore = m.innings === 1 && m.balls_a > 0 ? Math.round((m.score_a / m.balls_a) * 120) : m.target
-          return { ...m, recentBalls: m.recentBalls || ['1', '4', '•', '6', '2', '1'], crr, rrr, projectedScore }
+          const linked = this.db.markets.find((mk) => mk.matchId === m.id && mk.slug?.includes('winner')) ||
+            this.db.markets.find((mk) => mk.matchId === m.id) || null
+          const exchangeBook = buildCricketExchangeBook(m, linked)
+          return { ...m, recentBalls: m.recentBalls || ['1', '4', '•', '6', '2', '1'], crr, rrr, projectedScore, exchangeBook }
         }),
       }
+    }
+    if (path.startsWith('/api/cricket/matches/') && path.endsWith('/book')) {
+      const matchId = path.split('/')[4]
+      const m = this.db.matches.find((x) => x.id === matchId)
+      if (!m) throw new Error('Cricket match not found')
+      const linked = this.db.markets.find((mk) => mk.matchId === m.id && mk.slug?.includes('winner')) || null
+      return { book: buildCricketExchangeBook(m, linked) }
+    }
+    if (path.startsWith('/api/cricket/matches/') && path.endsWith('/fancy') && method === 'POST') {
+      const matchId = path.split('/')[4]
+      const m = this.db.matches.find((x) => x.id === matchId)
+      if (!m) throw new Error('Match not found')
+      const stake = Math.round(Number(body.stake || 50) * 100) / 100
+      if (!Number.isFinite(stake) || stake < 10) throw new Error('Minimum Fancy stake is 10 CC')
+      if (user.balance < stake) throw new Error('Insufficient Curiosity Coins')
+      const outcome = resolveCricketFancyRound({ fancyKind: body.fancyKind || 'ballbyball', pick: body.pick, stake })
+      return this.settleLocalInstantRound(user, 'cricket_fancy', stake, outcome.payout, outcome.multiplier, { matchId, ...outcome }, outcome)
+    }
+    if (path === '/api/games/cards/catalog') {
+      return { games: CARD_GAMES_CATALOG }
+    }
+    if (path === '/api/games/cards/history') {
+      const u = new URL('http://x' + path)
+      const gt = u.searchParams.get('gameType')
+      return {
+        recentRounds: this.db.gameRounds.filter((g) => (gt ? g.game_type === gt : ['teenpatti', 'andarbahar', 'dragontiger', 'lucky7', 'coinflip'].includes(g.game_type))).slice(0, 24),
+      }
+    }
+    if (path === '/api/games/cards/play' && method === 'POST') {
+      const stake = Math.round(Number(body.stake || 50) * 100) / 100
+      if (!Number.isFinite(stake) || stake < 1) throw new Error('Minimum stake is 1 CC')
+      if (user.balance < stake) throw new Error('Insufficient Curiosity Coins')
+      const round = rollCardGameRound({
+        gameType: body.gameType || 'teenpatti',
+        pick: body.pick,
+        stake,
+        serverSeed: `local-${Date.now()}`,
+        clientSeed: String(body.clientSeed || 'local'),
+        nonce: (this.db.gameRounds?.length || 0) + 1,
+      })
+      return this.settleLocalInstantRound(
+        user,
+        round.gameType,
+        stake,
+        round.payout,
+        round.multiplier,
+        { pick: round.pick, pickLabel: round.pickLabel, ...round.details },
+        round
+      )
     }
     if (path === '/api/cricket/matches/spawn' && method === 'POST') {
       const mId = `ipl-${Date.now().toString(36)}`

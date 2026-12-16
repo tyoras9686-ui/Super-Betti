@@ -11,6 +11,7 @@ import {
   PlusCircle,
   Shield,
   SlidersHorizontal,
+  Spade,
   Sun,
   TrendingUp,
   Trophy,
@@ -43,6 +44,7 @@ const NAV_ITEMS = [
   { id: 'spin', key: 'spin', icon: Disc },
   { id: 'aviator', key: 'aviator', icon: Plane },
   { id: 'mines', key: 'mines', icon: Grid3X3 },
+  { id: 'cards', key: 'cards', icon: Spade },
   { id: 'together', key: 'together', icon: Users },
   { id: 'leaderboard', key: 'leaderboard', icon: Trophy },
   { id: 'console', key: 'console', icon: SlidersHorizontal },
@@ -213,7 +215,7 @@ export function MobileBottomBar({ activeTab, setActiveTab, lang, menuOpen, onTog
       <button
         onClick={() => onToggleMenu(!menuOpen)}
         className={`flex flex-1 flex-col items-center py-0.5 text-[11px] font-semibold ${
-          menuOpen || ['mines', 'sharemarket', 'together', 'leaderboard', 'admin', 'console'].includes(activeTab)
+          menuOpen || ['mines', 'cards', 'sharemarket', 'together', 'leaderboard', 'admin', 'console'].includes(activeTab)
             ? 'text-primary-600'
             : 'text-ink-500'
         }`}

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { buildCricketExchangeBook } from './exchange.mjs'
 import { createPredictionMarket, resolvePredictionMarket } from './market-service.mjs'
 
 export function formatOvers(balls) {
@@ -253,6 +254,17 @@ export function listCricketMatches(db) {
        ORDER BY CASE status WHEN 'LIVE' THEN 0 WHEN 'UPCOMING' THEN 1 ELSE 2 END, updated_at DESC`
     )
     .all()
+  const mktRows = db
+    .prepare("SELECT id, match_id, slug, pool_yes, pool_no, p, volume, is_resolved FROM markets WHERE match_id IS NOT NULL")
+    .all()
+  const mktByMatch = new Map()
+  for (const r of mktRows) {
+    if (!mktByMatch.has(r.match_id) || String(r.slug).includes('winner')) {
+      const prob = r.pool_no / Math.max(1e-6, r.pool_yes + r.pool_no)
+      mktByMatch.set(r.match_id, { id: r.id, prob, volume: r.volume, isResolved: Boolean(r.is_resolved) })
+    }
+  }
+
   return rows.map((m) => {
     let recentBalls = ['1', '4', '•', '6', '2', '1']
     try {
@@ -271,12 +283,16 @@ export function listCricketMatches(db) {
     const projectedScore =
       m.innings === 1 && m.balls_a > 0 ? Math.round((m.score_a / m.balls_a) * 120) : m.target
 
+    const linkedMarket = mktByMatch.get(m.id) || null
+    const exchangeBook = buildCricketExchangeBook(m, linkedMarket)
+
     return {
       ...m,
       recentBalls,
       crr,
       rrr,
       projectedScore,
+      exchangeBook,
     }
   })
 }

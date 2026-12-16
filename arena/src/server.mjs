@@ -17,12 +17,14 @@ import {
   updateProfile,
 } from './auth.mjs'
 import { BotWorkerService } from './bots.mjs'
+import { CARD_GAMES_CATALOG, rollCardGameRound } from './cards.mjs'
 import {
   advanceCricketBall,
   listCricketMatches,
   spawnFreshLiveCricketMatch,
 } from './cricket.mjs'
 import { createDatabase, hashApiKey, seedDatabase, withTransaction } from './db.mjs'
+import { buildCricketExchangeBook, resolveCricketFancyRound } from './exchange.mjs'
 import { FirebaseBackendAdapter } from './firebase-backend.mjs'
 import {
   fairUniform,
@@ -662,6 +664,136 @@ export function createArenaApp({
     res.status(201).json(spawned)
   })
 
+  app.get('/api/cricket/matches/:id/book', (req, res) => {
+    const match = db.prepare('SELECT * FROM cricket_matches WHERE id = ?').get(req.params.id)
+    if (!match) return res.status(404).json({ error: 'Cricket match not found' })
+    const mkt = db
+      .prepare("SELECT * FROM markets WHERE match_id = ? ORDER BY CASE WHEN slug LIKE '%winner%' THEN 0 ELSE 1 END LIMIT 1")
+      .get(match.id)
+    const linked = mkt
+      ? { id: mkt.id, prob: mkt.pool_no / Math.max(1e-6, mkt.pool_yes + mkt.pool_no), volume: mkt.volume, isResolved: Boolean(mkt.is_resolved) }
+      : null
+    res.json({ book: buildCricketExchangeBook(match, linked) })
+  })
+
+  app.post('/api/cricket/matches/:id/fancy', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const match = db.prepare('SELECT * FROM cricket_matches WHERE id = ?').get(req.params.id)
+    if (!match) return res.status(404).json({ error: 'Match not found' })
+    const { fancyKind = 'ballbyball', pick, stake = 50, clientSeed = 'cricket-fancy' } = req.body || {}
+    const cleanStake = Math.round(Number(stake) * 100) / 100
+    const maxStake = Number(getConfig().max_single_stake ?? 5000)
+    if (!Number.isFinite(cleanStake) || cleanStake < 10 || cleanStake > maxStake) {
+      return res.status(400).json({ error: `Stake must be between 10 and ${maxStake} CC` })
+    }
+    const serverSeed = generateServerSeed()
+    const serverSeedHash = hashSeed(serverSeed)
+    const nonce = db.prepare("SELECT COUNT(*) as c FROM game_rounds WHERE game_type = 'cricket_fancy' AND user_id = ?").get(user.id).c + 1
+    try {
+      const outcome = resolveCricketFancyRound({
+        fancyKind,
+        pick,
+        stake: cleanStake,
+        serverSeed,
+        serverSeedHash,
+        clientSeed: String(clientSeed),
+        nonce,
+        uniformFn: fairUniform,
+      })
+      const settled = settleInstantRound({
+        db,
+        user,
+        gameType: 'cricket_fancy',
+        stake: cleanStake,
+        basePayout: outcome.payout,
+        multiplier: outcome.multiplier,
+        riskMode: `${fancyKind}:${pick}`,
+        serverSeedHash: outcome.serverSeedHash,
+        serverSeed: outcome.serverSeed,
+        clientSeed: String(clientSeed),
+        nonce,
+        details: { matchId: match.id, ...outcome },
+        broadcast,
+        formatPublicUser,
+      })
+      res.json({ ...outcome, ...settled })
+    } catch (err) {
+      res.status(400).json({ error: err.message })
+    }
+  })
+
+  // --- Indian Table & Card Games (Teenpatti, Andar Bahar, Dragon Tiger, Lucky 7, Heads & Tails) ---
+  app.get('/api/games/cards/catalog', (_req, res) => {
+    res.json({ games: CARD_GAMES_CATALOG })
+  })
+
+  app.get('/api/games/cards/history', (req, res) => {
+    const gameType = req.query.gameType ? String(req.query.gameType) : null
+    const rows = gameType
+      ? db
+          .prepare(
+            `SELECT g.id, g.game_type, g.stake, g.payout, g.multiplier, g.risk_mode, g.details_json, g.created_at, u.display_name
+             FROM game_rounds g JOIN users u ON u.id = g.user_id
+             WHERE g.game_type = ? ORDER BY g.created_at DESC LIMIT 20`
+          )
+          .all(gameType)
+      : db
+          .prepare(
+            `SELECT g.id, g.game_type, g.stake, g.payout, g.multiplier, g.risk_mode, g.details_json, g.created_at, u.display_name
+             FROM game_rounds g JOIN users u ON u.id = g.user_id
+             WHERE g.game_type IN ('teenpatti', 'andarbahar', 'dragontiger', 'lucky7', 'coinflip')
+             ORDER BY g.created_at DESC LIMIT 24`
+          )
+          .all()
+    res.json({ recentRounds: rows })
+  })
+
+  app.post('/api/games/cards/play', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const { gameType = 'teenpatti', pick, stake = 50, clientSeed = 'card-seed' } = req.body || {}
+    const cleanStake = Math.round(Number(stake) * 100) / 100
+    const maxStake = Number(getConfig().max_single_stake ?? 5000)
+    if (!Number.isFinite(cleanStake) || cleanStake < 1 || cleanStake > maxStake) {
+      return res.status(400).json({ error: `Stake must be between 1 and ${maxStake} CC` })
+    }
+    const serverSeed = generateServerSeed()
+    const serverSeedHash = hashSeed(serverSeed)
+    const nonce =
+      db.prepare('SELECT COUNT(*) as c FROM game_rounds WHERE game_type = ? AND user_id = ?').get(gameType, user.id).c + 1
+    try {
+      const round = rollCardGameRound({
+        gameType,
+        pick,
+        stake: cleanStake,
+        serverSeed,
+        clientSeed: String(clientSeed),
+        nonce,
+        uniformFn: fairUniform,
+      })
+      const settled = settleInstantRound({
+        db,
+        user,
+        gameType,
+        stake: cleanStake,
+        basePayout: round.payout,
+        multiplier: round.multiplier,
+        riskMode: pick,
+        serverSeedHash,
+        serverSeed,
+        clientSeed: String(clientSeed),
+        nonce,
+        details: { pick: round.pick, pickLabel: round.pickLabel, ...round.details },
+        broadcast,
+        formatPublicUser,
+      })
+      res.json({ ...round, ...settled, fairness: { serverSeedHash, serverSeed, clientSeed: String(clientSeed), nonce } })
+    } catch (err) {
+      res.status(400).json({ error: err.message })
+    }
+  })
+
   // --- Spin & Win Endpoints ---
   app.get('/api/games/spin/config', (req, res) => {
     const riskMode = String(req.query.riskMode || 'balanced')
@@ -1178,6 +1310,111 @@ export function createArenaApp({
   })
 
   return { app, server, db, aviator, bots, wss }
+}
+
+function settleInstantRound({
+  db,
+  user,
+  gameType,
+  stake,
+  basePayout,
+  multiplier,
+  riskMode,
+  serverSeedHash,
+  serverSeed,
+  clientSeed,
+  nonce,
+  details,
+  broadcast,
+  formatPublicUser,
+}) {
+  const now = Date.now()
+  const roundId = `${gameType}-${crypto.randomUUID().slice(0, 8)}`
+  let finalPayout = basePayout
+  let streakBonus = 0
+  let cashbackEarned = 0
+
+  const updatedUser = withTransaction(db, () => {
+    const fresh = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)
+    if (!fresh || fresh.balance < stake) {
+      throw new Error(`Insufficient Curiosity Coins (balance: ${Math.floor(fresh?.balance ?? 0)} CC)`)
+    }
+    const isWin = multiplier >= 1.0
+    const nextStreak = isWin ? (fresh.win_streak || 0) + 1 : 0
+    if (isWin && nextStreak >= 3) {
+      streakBonus = Math.round(basePayout * 0.05 * 100) / 100
+    }
+    finalPayout = Math.min(25000, Math.round((basePayout + streakBonus) * 100) / 100)
+    if (finalPayout < stake) {
+      cashbackEarned = Math.round((stake - finalPayout) * 0.08 * 100) / 100
+    }
+
+    db.prepare(
+      `UPDATE users
+       SET balance = balance - ? + ?,
+           total_wagered = total_wagered + ?,
+           total_won = total_won + ?,
+           win_streak = ?,
+           cashback_vault = cashback_vault + ?,
+           last_active_at = ?
+       WHERE id = ?`
+    ).run(stake, finalPayout, stake, finalPayout, nextStreak, cashbackEarned, now, user.id)
+
+    db.prepare(
+      `INSERT INTO game_rounds (
+        id, game_type, user_id, stake, payout, multiplier, risk_mode,
+        server_seed_hash, server_seed, client_seed, nonce, details_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      roundId,
+      gameType,
+      user.id,
+      stake,
+      finalPayout,
+      multiplier,
+      String(riskMode || ''),
+      serverSeedHash,
+      serverSeed,
+      clientSeed,
+      nonce,
+      JSON.stringify({ ...details, streakBonus, cashbackEarned }),
+      now
+    )
+
+    db.prepare(
+      `INSERT INTO txns (id, from_id, to_id, amount, category, meta_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(`txn-${crypto.randomUUID().slice(0, 8)}`, user.id, `${gameType}-house`, stake, 'GAME_STAKE', JSON.stringify({ roundId }), now)
+
+    if (finalPayout > 0) {
+      db.prepare(
+        `INSERT INTO txns (id, from_id, to_id, amount, category, meta_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      ).run(`txn-${crypto.randomUUID().slice(0, 8)}`, `${gameType}-house`, user.id, finalPayout, 'GAME_PAYOUT', JSON.stringify({ roundId }), now)
+    }
+
+    return db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)
+  })
+
+  broadcast('game:activity', {
+    game: gameType,
+    username: user.username,
+    isBot: Boolean(user.is_bot),
+    stake,
+    multiplier,
+    payout: finalPayout,
+    riskMode,
+    createdAt: now,
+  })
+
+  return {
+    roundId,
+    payout: finalPayout,
+    streakBonus,
+    cashbackEarned,
+    netProfit: Math.round((finalPayout - stake) * 100) / 100,
+    user: formatPublicUser(updatedUser),
+  }
 }
 
 function settleMinesWin(db, activeMinesGames, userId, game, mult, res, formatPublicUser) {

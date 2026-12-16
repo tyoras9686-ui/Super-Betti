@@ -152,3 +152,36 @@ data class AviatorState(
     val crashPoint: Double?,
     val bets: List<AviatorBetRow>,
 )
+
+data class CardItem(
+    val rank: String,
+    val suitSymbol: String,
+    val isRed: Boolean,
+)
+
+data class CardRoundResult(
+    val gameType: String,
+    val pick: String,
+    val pickLabel: String,
+    val winner: String,
+    val multiplier: Double,
+    val payout: Double,
+    val streakBonus: Double = 0.0,
+    val cashbackEarned: Double = 0.0,
+    val cardsA: List<CardItem> = emptyList(),
+    val cardsB: List<CardItem> = emptyList(),
+    val joker: CardItem? = null,
+    val handNameA: String? = null,
+    val handNameB: String? = null,
+    val flipResult: String? = null,
+    val newBalance: Double,
+)
+
+data class FancyPlayResult(
+    val fancyKind: String,
+    val pick: String,
+    val result: String,
+    val multiplier: Double,
+    val payout: Double,
+    val newBalance: Double,
+)
