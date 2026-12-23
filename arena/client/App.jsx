@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BookOpen, Download, Grid3X3, HelpCircle, Moon, PlusCircle, Shield, SlidersHorizontal, Spade, Sun, TrendingUp, Trophy, UserCircle2, Users, X } from 'lucide-react'
+import { BookOpen, Download, Grid3X3, HelpCircle, Moon, PlusCircle, Search, Shield, SlidersHorizontal, Spade, Sun, TrendingUp, Trophy, UserCircle2, Users, X } from 'lucide-react'
 import { APK_DOWNLOAD_URL, callApi, subscribeLiveUpdates } from './apiClient'
 import { AccountModal } from './components/AccountModal'
 import { AdminDashboard } from './components/AdminDashboard'
@@ -9,6 +9,7 @@ import { CardTablesGame } from './components/CardTablesGame'
 import { FeedContractCard } from './components/FeedContractCard'
 import { FirstUserTutorial } from './components/FirstUserTutorial'
 import { GameGuideModal } from './components/GameGuideModal'
+import { HomeLobby } from './components/HomeLobby'
 import { MinesGame } from './components/MinesGame'
 import { PlayTogetherPanel } from './components/PlayTogetherPanel'
 import { ManifoldCraneLogo, MobileBottomBar, Sidebar } from './components/Sidebar'
@@ -41,6 +42,8 @@ export function App() {
   const [accountOpen, setAccountOpen] = useState(isAdminUrl && !localStorage.getItem('sb_token'))
   const [createOpen, setCreateOpen] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [marketSearch, setMarketSearch] = useState('')
+  const [homeCategory, setHomeCategory] = useState('all')
   const [guideOpen, setGuideOpen] = useState(false)
   const [guideInitialId, setGuideInitialId] = useState('cricket_ball')
   const [tutorialOpen, setTutorialOpen] = useState(() => {
@@ -317,14 +320,22 @@ export function App() {
 
   const cricketMarkets = markets.filter((m) => m.category === 'cricket')
   const shareMarkets = markets.filter((m) => m.category !== 'cricket')
+  const liveMatchCount = matches.filter((m) => m.status === 'LIVE').length
+  const openMarketCount = markets.filter((m) => !m.isResolved).length
+  const filteredHomeMarkets = markets.filter((m) => {
+    const matchCat = homeCategory === 'all' || m.category === homeCategory
+    const q = marketSearch.trim().toLowerCase()
+    const matchText = !q || m.question.toLowerCase().includes(q)
+    return matchCat && matchText
+  })
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-canvas-50 text-ink-1000 pb-20 lg:pb-0">
+    <div className="min-h-screen overflow-x-hidden text-ink-1000 pb-20 lg:pb-6">
       {/* Clean Sticky Mobile Header */}
-      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-ink-200 bg-canvas-0/95 px-3 py-2.5 backdrop-blur-sm lg:hidden">
+      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-ink-200/80 bg-canvas-0/85 px-3 py-2.5 backdrop-blur-md lg:hidden">
         <button onClick={() => setActiveTab('home')} className="flex items-center gap-2 min-w-0">
-          <ManifoldCraneLogo className="h-7 w-7 shrink-0 stroke-primary-600 dark:stroke-white" />
-          <span className="truncate text-base font-extrabold tracking-wide text-primary-600 dark:text-white">
+          <ManifoldCraneLogo className="h-7 w-7 shrink-0 drop-shadow-sm" />
+          <span className="truncate text-base font-black tracking-wide text-primary-600 dark:text-white">
             SUPER BETTI
           </span>
         </button>
@@ -333,7 +344,7 @@ export function App() {
             type="button"
             onClick={() => openGuide()}
             aria-label="Game Guides"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-ink-200 bg-canvas-50 text-primary-600"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-ink-200 bg-canvas-50 text-primary-600 active:scale-95"
           >
             <HelpCircle className="h-4 w-4" />
           </button>
@@ -342,7 +353,7 @@ export function App() {
             download="superbetti.apk"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 rounded-full border border-yes-600/30 bg-yes-500/10 px-2.5 py-1 text-[11px] font-bold text-yes-600"
+            className="inline-flex h-8 items-center gap-1 rounded-full border border-yes-600/30 bg-yes-500/10 px-2.5 text-[11px] font-bold text-yes-600 active:scale-95"
           >
             <Download className="h-3.5 w-3.5" />
             APK
@@ -350,7 +361,7 @@ export function App() {
           {user && (
             <button
               onClick={() => setAccountOpen(true)}
-              className="inline-flex items-center gap-1 rounded-full bg-primary-600/10 px-2.5 py-1 text-xs font-bold text-primary-600"
+              className="inline-flex h-8 items-center gap-1 rounded-full bg-primary-600/10 px-2.5 font-mono text-xs font-extrabold text-primary-600 active:scale-95"
             >
               <UserCircle2 className="h-3.5 w-3.5" />
               Ṁ{Math.floor(user.balance).toLocaleString('en-IN')}
@@ -359,7 +370,7 @@ export function App() {
         </div>
       </header>
 
-      <div className="mx-auto max-w-[1440px] lg:grid lg:grid-cols-12 lg:gap-4 lg:px-4">
+      <div className="mx-auto max-w-[1440px] lg:grid lg:grid-cols-12 lg:gap-5 lg:px-4">
         <Sidebar
           activeTab={activeTab}
           setActiveTab={setActiveTab}
@@ -375,27 +386,41 @@ export function App() {
         />
 
         {/* Main Column */}
-        <main className="col-span-7 min-w-0 py-3 px-3 sm:py-4 lg:px-2">
+        <main className="col-span-7 min-w-0 py-3 px-3 sm:py-4 lg:px-1">
+          {/* Desktop Sleek Top Action Strip */}
           {activeTab !== 'admin' && (
-            <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-ink-200 bg-canvas-0 px-3 py-2">
+            <div className="sb-card mb-3 hidden items-center justify-between gap-3 rounded-2xl border border-ink-200/80 bg-canvas-0/85 px-4 py-2.5 backdrop-blur-md lg:flex">
               <div className="flex items-center gap-2 min-w-0">
-                <BookOpen className="h-4 w-4 shrink-0 text-primary-600" />
-                <span className="truncate text-xs font-medium text-ink-600">
-                  New here? Check rules, odds &amp; strategy for every game.
+                <span className="inline-flex h-2 w-2 rounded-full bg-yes-500" />
+                <span className="truncate text-xs font-bold text-ink-800">
+                  {t(lang, activeTab) || 'Super Betti'}
+                </span>
+                <span className="text-[11px] text-ink-400">•</span>
+                <span className="truncate text-[11px] font-medium text-ink-500">
+                  {liveMatchCount} Live Cricket • Free Play
                 </span>
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-2">
+                {user && (
+                  <button
+                    type="button"
+                    onClick={() => setAccountOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-yes-500/10 px-3 py-1.5 font-mono text-xs font-extrabold text-yes-600 transition hover:bg-yes-500/20"
+                  >
+                    Ṁ {Math.floor(user.balance).toLocaleString('en-IN')}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setTutorialOpen(true)}
-                  className="rounded-lg px-2 py-1 text-[11px] font-bold text-ink-600 hover:bg-ink-100 hover:text-ink-900"
+                  className="rounded-xl px-2.5 py-1.5 text-xs font-bold text-ink-600 transition hover:bg-ink-100 hover:text-ink-900"
                 >
                   Tutorial
                 </button>
                 <button
                   type="button"
                   onClick={() => openGuide()}
-                  className="inline-flex items-center gap-1 rounded-lg bg-primary-600/10 px-2.5 py-1 text-[11px] font-bold text-primary-600 hover:bg-primary-600/20"
+                  className="inline-flex items-center gap-1 rounded-xl bg-primary-600/10 px-3 py-1.5 text-xs font-bold text-primary-600 transition hover:bg-primary-600/20"
                 >
                   <HelpCircle className="h-3.5 w-3.5" />
                   Guide
@@ -403,62 +428,118 @@ export function App() {
               </div>
             </div>
           )}
+
           {activeTab === 'home' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xl font-bold text-ink-900">{t(lang, 'liveCricketTitle')}</h2>
-                <button
-                  onClick={() => api('/api/cricket/matches/spawn', { method: 'POST' }).then(refreshData)}
-                  className="rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-700"
-                >
-                  {t(lang, 'liveMatchBtn')}
-                </button>
-              </div>
-              <div className="flex gap-1.5 overflow-x-auto pb-1">
-                {[
-                  ['cricket', 'Cricket Live'],
-                  ['cards', 'Teenpatti & Cards'],
-                  ['spin', 'Spin & Win'],
-                  ['aviator', 'Aviator'],
-                  ['mines', 'Mines'],
-                  ['together', 'Rooms'],
-                ].map(([tid, label]) => (
+            <div className="sb-fade-up space-y-5">
+              <HomeLobby
+                user={user}
+                liveMatchCount={liveMatchCount}
+                openMarketCount={openMarketCount}
+                onSelectTab={setActiveTab}
+                onOpenAccount={() => setAccountOpen(true)}
+                onOpenGuides={() => openGuide('cricket_ball')}
+                onOpenTutorial={() => setTutorialOpen(true)}
+                onRefill={handleRefill}
+                onSpawnMatch={() => api('/api/cricket/matches/spawn', { method: 'POST' }).then(refreshData)}
+              />
+
+              {/* Live Cricket Spotlight */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between px-0.5">
+                  <h2 className="flex items-center gap-2 text-sm font-extrabold uppercase tracking-wider text-ink-700">
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
+                    Live Matches
+                  </h2>
                   <button
-                    key={tid}
-                    onClick={() => setActiveTab(tid)}
-                    className="shrink-0 rounded-full border border-ink-200 bg-canvas-0 px-3 py-1 text-xs font-bold text-ink-800 hover:border-primary-500 hover:text-primary-600"
+                    type="button"
+                    onClick={() => setActiveTab('cricket')}
+                    className="text-xs font-bold text-primary-600 hover:underline"
                   >
-                    {label}
+                    See All ({matches.length}) →
                   </button>
-                ))}
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {matches.slice(0, 2).map((m) => (
+                    <SportsMatchCard
+                      key={m.id}
+                      match={m}
+                      market={matchMarketMap[m.id]}
+                      compact
+                      microBets={microBets.filter((b) => b.match_id === m.id)}
+                      onSimBall={handleSimBall}
+                      onSimOver={handleSimOver}
+                      onOpenBet={(market, outcome) => setBetModal({ market, outcome })}
+                      onQuickExchangeBet={handleQuickExchangeBet}
+                      onPlaceMicroBet={handlePlaceMicroBet}
+                    />
+                  ))}
+                </div>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                {matches.slice(0, 2).map((m) => (
-                  <SportsMatchCard
-                    key={m.id}
-                    match={m}
-                    market={matchMarketMap[m.id]}
-                    compact
-                    microBets={microBets.filter((b) => b.match_id === m.id)}
-                    onSimBall={handleSimBall}
-                    onSimOver={handleSimOver}
-                    onOpenBet={(market, outcome) => setBetModal({ market, outcome })}
-                    onQuickExchangeBet={handleQuickExchangeBet}
-                    onPlaceMicroBet={handlePlaceMicroBet}
-                  />
-                ))}
-              </div>
+
+              {/* Filterable Prediction Feed */}
               <div className="space-y-3">
-                {markets.map((m) => (
-                  <FeedContractCard
-                    key={m.id}
-                    market={m}
-                    position={posMap[m.id]}
-                    isAdmin={user?.role === 'admin'}
-                    onOpenBet={(market, outcome) => setBetModal({ market, outcome })}
-                    onResolve={handleResolve}
-                  />
-                ))}
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    {[
+                      ['all', 'All Markets'],
+                      ['cricket', '🏏 Cricket'],
+                      ['sharemarket', '📈 Share Market'],
+                      ['curiosity', '🧠 Mind'],
+                    ].map(([cid, label]) => (
+                      <button
+                        key={cid}
+                        type="button"
+                        onClick={() => setHomeCategory(cid)}
+                        className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold transition ${
+                          homeCategory === cid
+                            ? 'bg-primary-600 text-white shadow-sm'
+                            : 'border border-ink-200 bg-canvas-0 text-ink-700 hover:border-primary-400'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="relative sm:w-56">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-400" />
+                    <input
+                      type="text"
+                      value={marketSearch}
+                      onChange={(e) => setMarketSearch(e.target.value)}
+                      placeholder="Search questions..."
+                      className="w-full rounded-xl border border-ink-200 bg-canvas-0 py-1.5 pl-8 pr-3 text-xs font-medium text-ink-900 placeholder:text-ink-400 outline-none focus:border-primary-500"
+                    />
+                  </div>
+                </div>
+
+                {filteredHomeMarkets.length > 0 ? (
+                  <div className="space-y-3">
+                    {filteredHomeMarkets.map((m) => (
+                      <FeedContractCard
+                        key={m.id}
+                        market={m}
+                        position={posMap[m.id]}
+                        isAdmin={user?.role === 'admin'}
+                        onOpenBet={(market, outcome) => setBetModal({ market, outcome })}
+                        onResolve={handleResolve}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-dashed border-ink-300 bg-canvas-0 p-6 text-center space-y-2">
+                    <p className="text-sm font-semibold text-ink-700">No matching questions found.</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMarketSearch('')
+                        setHomeCategory('all')
+                      }}
+                      className="rounded-lg bg-primary-600/10 px-3 py-1.5 text-xs font-bold text-primary-600 hover:bg-primary-600/20"
+                    >
+                      Clear Filters
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -665,34 +746,76 @@ export function App() {
           )}
         </main>
 
-        {/* Right Sidebar (Live Feed + Top Traders) */}
-        <aside className="sticky top-0 hidden h-screen space-y-4 overflow-y-auto py-4 pr-2 lg:col-span-3 lg:block">
-          <div className="rounded-xl border border-ink-200 bg-canvas-0 p-4">
-            <h3 className="mb-2.5 text-sm font-bold text-ink-900">Live Activity</h3>
-            <div className="space-y-2 text-xs">
+        {/* Right Sidebar (Live Rooms + Live Feed + Top Traders) */}
+        <aside className="sticky top-0 hidden h-screen space-y-4 overflow-y-auto sb-scroll py-4 pr-2 lg:col-span-3 lg:block">
+          <div className="sb-card rounded-2xl border border-ink-200/90 bg-canvas-0 p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-ink-700">
+                Active Rooms
+              </h3>
+              <button
+                type="button"
+                onClick={() => setActiveTab('together')}
+                className="text-[11px] font-bold text-primary-600 hover:underline"
+              >
+                Join →
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {['SB-IPL1', 'SB-SPIN', 'SB-AV88'].map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => setActiveTab('together')}
+                  className="rounded-lg border border-primary-500/25 bg-primary-600/8 px-2.5 py-1 font-mono text-[11px] font-bold text-primary-600 transition hover:bg-primary-600 hover:text-white"
+                >
+                  {code}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="sb-card rounded-2xl border border-ink-200/90 bg-canvas-0 p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-ink-700">
+                Live Activity
+              </h3>
+              <span className="h-2 w-2 animate-pulse rounded-full bg-yes-500" />
+            </div>
+            <div className="space-y-2.5 text-xs">
               {(overview?.recentBets || []).slice(0, 6).map((b) => (
-                <div key={b.id} className="border-b border-ink-100 pb-2 last:border-none last:pb-0">
-                  <div className="font-medium text-ink-900">
-                    {b.display_name}{' '}
-                    <span className={b.outcome === 'YES' ? 'text-yes-600' : 'text-no-600'}>
-                      bet {b.outcome} Ṁ{Math.abs(Math.round(b.amount))}
-                    </span>
+                <div key={b.id} className="flex items-start gap-2.5 border-b border-ink-100 pb-2.5 last:border-none last:pb-0">
+                  <div className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-primary-600/12 text-[10px] font-extrabold text-primary-600">
+                    {(b.display_name || '?').slice(0, 1).toUpperCase()}
                   </div>
-                  <div className="truncate text-ink-500">{b.question}</div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-ink-900 leading-snug">
+                      {b.display_name}{' '}
+                      <span className={b.outcome === 'YES' ? 'text-yes-600' : 'text-no-600'}>
+                        {b.outcome} Ṁ{Math.abs(Math.round(b.amount))}
+                      </span>
+                    </div>
+                    <div className="truncate text-[11px] text-ink-500">{b.question}</div>
+                  </div>
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="rounded-xl border border-ink-200 bg-canvas-0 p-4">
-            <h3 className="mb-2.5 text-sm font-bold text-ink-900">Top Forecasters</h3>
+          <div className="sb-card rounded-2xl border border-ink-200/90 bg-canvas-0 p-4">
+            <h3 className="mb-3 text-xs font-extrabold uppercase tracking-wider text-ink-700">
+              Top Forecasters
+            </h3>
             <div className="space-y-2 text-xs">
               {users.slice(0, 5).map((u, idx) => (
-                <div key={u.id} className="flex items-center justify-between">
-                  <span className="truncate font-medium text-ink-800">
-                    {idx + 1}. {u.displayName}
-                  </span>
-                  <span className="font-mono font-semibold text-yes-600">
+                <div key={u.id} className="flex items-center justify-between rounded-xl bg-canvas-50 px-2.5 py-1.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-5 text-center font-mono text-xs font-bold">
+                      {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}.`}
+                    </span>
+                    <span className="truncate font-semibold text-ink-800">{u.displayName}</span>
+                  </div>
+                  <span className="font-mono font-bold tabular-nums text-yes-600">
                     Ṁ{Math.floor(u.balance).toLocaleString('en-IN')}
                   </span>
                 </div>
@@ -714,14 +837,15 @@ export function App() {
       {mobileMenuOpen && (
         <div
           onClick={() => setMobileMenuOpen(false)}
-          className="fixed inset-0 z-40 flex items-end bg-black/50 backdrop-blur-xs lg:hidden"
+          className="fixed inset-0 z-40 flex items-end bg-black/55 backdrop-blur-xs lg:hidden"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full rounded-t-2xl border-t border-ink-200 bg-canvas-0 p-4 pb-20 space-y-3 shadow-2xl"
+            className="sb-sheet-up w-full rounded-t-3xl border-t border-ink-200 bg-canvas-0 p-4 pb-20 space-y-3 shadow-2xl"
           >
+            <div className="mx-auto h-1 w-10 rounded-full bg-ink-200" />
             <div className="flex items-center justify-between">
-              <span className="text-sm font-bold text-ink-900">All Games &amp; Tools</span>
+              <span className="text-sm font-extrabold text-ink-900">All Games &amp; Tools</span>
               <button onClick={() => setMobileMenuOpen(false)} className="rounded-lg p-1 text-ink-500">
                 <X className="h-5 w-5" />
               </button>

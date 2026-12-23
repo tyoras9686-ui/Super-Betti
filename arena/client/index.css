@@ -3,6 +3,7 @@
 
 @theme {
   --font-sans: "Figtree", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   --color-canvas-0: rgb(var(--c-canvas-0));
   --color-canvas-50: rgb(var(--c-canvas-50));
   --color-canvas-100: rgb(var(--c-canvas-100));
@@ -29,20 +30,19 @@
 }
 
 :root {
-  --c-canvas-0: 253 254 255;
-  --c-canvas-50: 244 243 251;
-  --c-canvas-100: 210 212 224;
-  --c-ink-1000: 0 0 0;
-  --c-ink-900: 22 21 55;
-  --c-ink-800: 39 39 73;
-  --c-ink-700: 61 61 92;
-  --c-ink-600: 86 86 118;
-  --c-ink-500: 118 118 147;
-  --c-ink-400: 158 159 189;
-  --c-ink-300: 194 195 219;
-  --c-ink-200: 221 222 238;
-  --color-ink-100: 236 237 248;
-  --c-ink-100: 236 237 248;
+  --c-canvas-0: 255 255 255;
+  --c-canvas-50: 242 244 250;
+  --c-canvas-100: 214 218 232;
+  --c-ink-1000: 8 10 28;
+  --c-ink-900: 19 22 50;
+  --c-ink-800: 36 40 72;
+  --c-ink-700: 56 61 96;
+  --c-ink-600: 82 88 122;
+  --c-ink-500: 112 118 150;
+  --c-ink-400: 152 158 188;
+  --c-ink-300: 192 197 220;
+  --c-ink-200: 222 226 240;
+  --c-ink-100: 236 239 249;
   --c-primary-50: 238 242 255;
   --c-primary-100: 224 231 255;
   --c-primary-400: 129 140 248;
@@ -51,32 +51,122 @@
   --c-primary-700: 67 56 202;
   --c-yes-500: 20 184 166;
   --c-yes-600: 13 148 136;
-  --c-no-500: 247 88 54;
-  --c-no-600: 239 48 19;
+  --c-no-500: 244 63 94;
+  --c-no-600: 225 29 72;
 }
 
 .dark {
-  --c-canvas-0: 15 23 41;
-  --c-canvas-50: 30 41 59;
-  --c-canvas-100: 51 65 85;
+  --c-canvas-0: 15 23 42;
+  --c-canvas-50: 9 14 26;
+  --c-canvas-100: 30 41 59;
   --c-ink-1000: 255 255 255;
-  --c-ink-900: 236 237 248;
-  --c-ink-800: 221 222 238;
-  --c-ink-700: 194 195 219;
-  --c-ink-600: 158 159 189;
-  --c-ink-500: 118 118 147;
-  --c-ink-400: 86 86 118;
-  --c-ink-300: 61 61 92;
-  --c-ink-200: 39 39 73;
-  --c-ink-100: 22 21 55;
+  --c-ink-900: 241 245 249;
+  --c-ink-800: 226 232 240;
+  --c-ink-700: 203 213 225;
+  --c-ink-600: 148 163 184;
+  --c-ink-500: 116 130 156;
+  --c-ink-400: 82 96 122;
+  --c-ink-300: 51 65 85;
+  --c-ink-200: 30 41 59;
+  --c-ink-100: 20 29 48;
   --c-primary-50: 30 27 75;
   --c-primary-100: 49 46 129;
-  --c-primary-400: 79 70 229;
+  --c-primary-400: 129 140 248;
   --c-primary-500: 99 102 241;
   --c-primary-600: 129 140 248;
   --c-primary-700: 165 180 252;
 }
 
+html {
+  scroll-behavior: smooth;
+  -webkit-tap-highlight-color: transparent;
+}
+
 body {
   font-family: var(--font-sans);
+  background-image:
+    radial-gradient(ellipse 80% 45% at 50% -10%, rgba(79, 70, 229, 0.08), transparent 70%),
+    radial-gradient(ellipse 50% 35% at 100% 0%, rgba(20, 184, 166, 0.06), transparent 65%);
+  background-attachment: fixed;
+}
+
+.dark body {
+  background-image:
+    radial-gradient(ellipse 80% 45% at 50% -10%, rgba(99, 102, 241, 0.16), transparent 70%),
+    radial-gradient(ellipse 50% 35% at 100% 0%, rgba(20, 184, 166, 0.09), transparent 65%);
+}
+
+button:not(:disabled),
+a[href] {
+  cursor: pointer;
+}
+
+/* Polished thin scrollbars */
+.sb-scroll::-webkit-scrollbar {
+  height: 5px;
+  width: 5px;
+}
+.sb-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sb-scroll::-webkit-scrollbar-thumb {
+  background: rgba(118, 118, 147, 0.28);
+  border-radius: 9999px;
+}
+.sb-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(99, 102, 241, 0.5);
+}
+
+/* Subtle hide scrollbar for mobile pill strips */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Tactile card elevation */
+.sb-card {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 16px -6px rgba(79, 70, 229, 0.07);
+}
+.dark .sb-card {
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 8px 24px -10px rgba(0, 0, 0, 0.55);
+}
+
+/* Smooth view entrance */
+@keyframes sbFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.sb-fade-up {
+  animation: sbFadeUp 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Subtle slide-up for mobile sheets */
+@keyframes sbSheetUp {
+  from {
+    transform: translateY(24px);
+    opacity: 0.6;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+.sb-sheet-up {
+  animation: sbSheetUp 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Shimmer highlight on hero CTAs */
+.sb-hero-bg {
+  background:
+    radial-gradient(circle at 85% 20%, rgba(20, 184, 166, 0.32), transparent 46%),
+    radial-gradient(circle at 15% 85%, rgba(168, 85, 247, 0.35), transparent 50%),
+    linear-gradient(135deg, #1e1b4b 0%, #3730a3 48%, #4f46e5 100%);
 }

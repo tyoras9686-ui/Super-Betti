@@ -38,17 +38,27 @@ export function SuperBettiLogo({ className = 'h-8 w-8' }) {
 }
 export const ManifoldCraneLogo = SuperBettiLogo
 
-const NAV_ITEMS = [
-  { id: 'home', key: 'home', icon: Home },
-  { id: 'cricket', key: 'cricket', icon: Flame },
-  { id: 'sharemarket', key: 'sharemarket', icon: TrendingUp },
-  { id: 'spin', key: 'spin', icon: Disc },
-  { id: 'aviator', key: 'aviator', icon: Plane },
-  { id: 'mines', key: 'mines', icon: Grid3X3 },
-  { id: 'cards', key: 'cards', icon: Spade },
-  { id: 'together', key: 'together', icon: Users },
-  { id: 'leaderboard', key: 'leaderboard', icon: Trophy },
-  { id: 'console', key: 'console', icon: SlidersHorizontal },
+const NAV_SECTIONS = [
+  {
+    title: 'Play',
+    items: [
+      { id: 'home', key: 'home', icon: Home },
+      { id: 'cricket', key: 'cricket', icon: Flame, dot: 'bg-red-500' },
+      { id: 'spin', key: 'spin', icon: Disc },
+      { id: 'aviator', key: 'aviator', icon: Plane },
+      { id: 'mines', key: 'mines', icon: Grid3X3 },
+      { id: 'cards', key: 'cards', icon: Spade },
+    ],
+  },
+  {
+    title: 'Arena',
+    items: [
+      { id: 'sharemarket', key: 'sharemarket', icon: TrendingUp },
+      { id: 'together', key: 'together', icon: Users },
+      { id: 'leaderboard', key: 'leaderboard', icon: Trophy },
+      { id: 'console', key: 'console', icon: SlidersHorizontal },
+    ],
+  },
 ]
 
 export function Sidebar({
@@ -65,85 +75,106 @@ export function Sidebar({
   onRefill,
 }) {
   return (
-    <aside className="sticky top-0 hidden h-screen flex-col justify-between px-2 py-4 lg:col-span-2 lg:flex">
-      <div className="space-y-1">
+    <aside className="sticky top-0 hidden h-screen flex-col justify-between overflow-y-auto sb-scroll px-2 py-4 lg:col-span-2 lg:flex">
+      <div className="space-y-3">
         <button
           onClick={() => setActiveTab('home')}
-          className="group mb-4 flex w-full items-center gap-2 px-2 text-left"
+          className="group flex w-full items-center gap-2.5 rounded-xl px-2 py-1 text-left transition hover:bg-primary-100/50"
         >
-          <SuperBettiLogo className="h-9 w-9 shrink-0 transition-transform group-hover:scale-105" />
-          <span className="text-xl font-bold tracking-wider text-primary-600 dark:text-white">
-            SUPER BETTI
-          </span>
+          <SuperBettiLogo className="h-9 w-9 shrink-0 drop-shadow-sm transition-transform duration-200 group-hover:scale-105" />
+          <div className="min-w-0 leading-none">
+            <div className="truncate text-[17px] font-black tracking-wide text-primary-600 dark:text-white">
+              SUPER BETTI
+            </div>
+            <div className="mt-0.5 text-[10px] font-bold uppercase tracking-widest text-ink-500">
+              Free Play Arena
+            </div>
+          </div>
         </button>
 
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon
-          const active = activeTab === item.id
-          return (
-            <button
-              key={item.id}
-              onClick={() => setActiveTab(item.id)}
-              className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition ${
-                active
-                  ? 'bg-ink-200 text-ink-900 font-semibold'
-                  : 'text-ink-600 hover:bg-primary-100/70 hover:text-ink-900'
-              }`}
-            >
-              <Icon className="h-5 w-5 shrink-0" />
-              <span className="truncate">{t(lang, item.key)}</span>
-            </button>
-          )
-        })}
+        {NAV_SECTIONS.map((section) => (
+          <div key={section.title} className="space-y-0.5">
+            <div className="px-3 pb-1 text-[10px] font-extrabold uppercase tracking-wider text-ink-400">
+              {section.title}
+            </div>
+            {section.items.map((item) => {
+              const Icon = item.icon
+              const active = activeTab === item.id
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => setActiveTab(item.id)}
+                  className={`relative flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm transition-all duration-150 ${
+                    active
+                      ? 'bg-primary-600/12 font-bold text-primary-600 dark:bg-primary-500/20 dark:text-primary-700'
+                      : 'font-medium text-ink-600 hover:bg-ink-100/80 hover:text-ink-900'
+                  }`}
+                >
+                  {active && (
+                    <span className="absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-primary-600" />
+                  )}
+                  <Icon className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-primary-600' : ''}`} />
+                  <span className="truncate flex-1 text-left">{t(lang, item.key)}</span>
+                  {item.dot && (
+                    <span className={`h-2 w-2 shrink-0 animate-pulse rounded-full ${item.dot}`} />
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        ))}
 
         {user?.role === 'admin' && (
           <button
             onClick={() => setActiveTab('admin')}
-            className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-semibold transition ${
+            className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-bold transition ${
               activeTab === 'admin'
-                ? 'bg-primary-600 text-white'
+                ? 'bg-primary-600 text-white shadow-sm'
                 : 'text-primary-600 hover:bg-primary-100/70'
             }`}
           >
-            <Shield className="h-5 w-5 shrink-0" />
+            <Shield className="h-[18px] w-[18px] shrink-0" />
             <span className="truncate">{t(lang, 'adminDashboard')}</span>
           </button>
         )}
 
-        <div className="flex items-center gap-2 px-3 py-1.5 text-sm text-ink-600">
-          <Globe className="h-4 w-4 shrink-0" />
-          <select
-            value={lang}
-            onChange={(e) => setLang(e.target.value)}
-            className="w-full rounded bg-transparent text-xs font-semibold text-ink-800 outline-none"
+        <div className="space-y-0.5 border-t border-ink-200/70 pt-2">
+          <button
+            onClick={onOpenGuides}
+            className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-ink-600 transition hover:bg-ink-100/80 hover:text-ink-900"
           >
-            {LANGUAGES.map((l) => (
-              <option key={l.code} value={l.code} className="bg-canvas-0 text-ink-900">
-                {l.label}
-              </option>
-            ))}
-          </select>
+            <BookOpen className="h-[18px] w-[18px] shrink-0 text-primary-600" />
+            <span className="truncate">{t(lang, 'guides')}</span>
+          </button>
+
+          <button
+            onClick={toggleDark}
+            className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-ink-600 transition hover:bg-ink-100/80 hover:text-ink-900"
+          >
+            {dark ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
+            <span>{dark ? 'Light Theme' : 'Dark Theme'}</span>
+          </button>
+
+          <div className="flex items-center gap-2.5 px-3 py-1.5 text-sm text-ink-600">
+            <Globe className="h-4 w-4 shrink-0" />
+            <select
+              aria-label="Language"
+              value={lang}
+              onChange={(e) => setLang(e.target.value)}
+              className="w-full rounded bg-transparent text-xs font-bold text-ink-800 outline-none"
+            >
+              {LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code} className="bg-canvas-0 text-ink-900">
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         <button
-          onClick={onOpenGuides}
-          className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-ink-600 transition hover:bg-primary-100/70 hover:text-ink-900"
-        >
-          <BookOpen className="h-5 w-5 shrink-0 text-primary-600" />
-          <span className="truncate">{t(lang, 'guides')}</span>
-        </button>
-
-        <button
-          onClick={toggleDark}
-          className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-ink-600 transition hover:bg-primary-100/70 hover:text-ink-900"
-        >
-          {dark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
-          <span>{dark ? 'Light Theme' : 'Dark Theme'}</span>
-        </button>
-
-        <button
           onClick={onCreateMarket}
-          className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-primary-600 px-3 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-primary-700"
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-primary-600 to-violet-600 px-3 py-2.5 text-sm font-bold text-white shadow-sm transition hover:opacity-95 active:scale-[0.98]"
         >
           <PlusCircle className="h-4 w-4" />
           <span>{t(lang, 'createMarket')}</span>
@@ -154,7 +185,7 @@ export function Sidebar({
           download="superbetti.apk"
           target="_blank"
           rel="noopener noreferrer"
-          className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-ink-200 bg-canvas-0 px-3 py-2 text-xs font-semibold text-ink-800 transition hover:border-primary-500 hover:text-primary-600"
+          className="flex w-full items-center justify-center gap-2 rounded-xl border border-ink-200 bg-canvas-0 px-3 py-2 text-xs font-bold text-ink-800 transition hover:border-yes-500 hover:text-yes-600"
         >
           <Download className="h-4 w-4 text-yes-600" />
           <span>{t(lang, 'downloadApk')}</span>
@@ -164,16 +195,16 @@ export function Sidebar({
       {user && (
         <div
           onClick={onOpenAccount}
-          className="cursor-pointer rounded-xl border border-ink-200 bg-canvas-0 p-3 shadow-xs transition hover:border-primary-500"
+          className="sb-card mt-3 cursor-pointer rounded-2xl border border-ink-200/90 bg-canvas-0 p-3 transition hover:border-primary-500"
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 truncate text-sm font-semibold text-ink-900">
-              <UserCircle2 className="h-4 w-4 shrink-0 text-primary-600" />
+            <div className="flex items-center gap-2 truncate text-sm font-bold text-ink-900">
+              <UserCircle2 className="h-5 w-5 shrink-0 text-primary-600" />
               <span className="truncate">{user.displayName}</span>
             </div>
           </div>
-          <div className="mt-1 flex items-center justify-between">
-            <span className="text-base font-bold text-yes-600">
+          <div className="mt-1.5 flex items-center justify-between">
+            <span className="font-mono text-base font-extrabold tabular-nums text-yes-600">
               Ṁ {Math.floor(user.balance).toLocaleString('en-IN')}
             </span>
             {user.balance < 500 && (
@@ -182,7 +213,7 @@ export function Sidebar({
                   e.stopPropagation()
                   onRefill()
                 }}
-                className="rounded bg-primary-600 px-2 py-0.5 text-xs font-semibold text-white hover:bg-primary-700"
+                className="rounded-lg bg-primary-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-primary-700"
               >
                 {t(lang, 'refill')}
               </button>
@@ -202,7 +233,7 @@ export function MobileBottomBar({ activeTab, setActiveTab, lang, menuOpen, onTog
     { id: 'aviator', key: 'aviator', icon: Plane },
   ]
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-30 flex border-t border-ink-200 bg-canvas-0/95 px-1 py-1.5 backdrop-blur-sm lg:hidden">
+    <nav className="fixed bottom-0 left-0 right-0 z-30 flex border-t border-ink-200/80 bg-canvas-0/90 px-1.5 py-1.5 backdrop-blur-md shadow-[0_-4px_24px_-12px_rgba(15,23,42,0.2)] lg:hidden">
       {mobileItems.map((item) => {
         const Icon = item.icon
         const active = !menuOpen && activeTab === item.id
@@ -213,8 +244,8 @@ export function MobileBottomBar({ activeTab, setActiveTab, lang, menuOpen, onTog
               if (menuOpen) onToggleMenu(false)
               setActiveTab(item.id)
             }}
-            className={`flex flex-1 flex-col items-center py-0.5 text-[11px] font-semibold ${
-              active ? 'text-primary-600' : 'text-ink-500'
+            className={`flex flex-1 flex-col items-center rounded-xl py-1 text-[10px] font-bold transition ${
+              active ? 'bg-primary-600/12 text-primary-600' : 'text-ink-500 active:bg-ink-100/70'
             }`}
           >
             <Icon className="mb-0.5 h-5 w-5" />
@@ -224,10 +255,10 @@ export function MobileBottomBar({ activeTab, setActiveTab, lang, menuOpen, onTog
       })}
       <button
         onClick={() => onToggleMenu(!menuOpen)}
-        className={`flex flex-1 flex-col items-center py-0.5 text-[11px] font-semibold ${
+        className={`flex flex-1 flex-col items-center rounded-xl py-1 text-[10px] font-bold transition ${
           menuOpen || ['mines', 'cards', 'sharemarket', 'together', 'leaderboard', 'admin', 'console'].includes(activeTab)
-            ? 'text-primary-600'
-            : 'text-ink-500'
+            ? 'bg-primary-600/12 text-primary-600'
+            : 'text-ink-500 active:bg-ink-100/70'
         }`}
       >
         <Menu className="mb-0.5 h-5 w-5" />

@@ -98,7 +98,11 @@ export function SportsMatchCard({
   const overHistory = clock.overHistory || []
 
   return (
-    <div className="rounded-xl border border-ink-200 bg-canvas-0 p-3.5 sm:p-4 shadow-xs">
+    <div
+      className={`sb-card rounded-2xl border bg-canvas-0 p-3.5 sm:p-4 transition-all duration-200 ${
+        isLive ? 'border-emerald-500/35 ring-1 ring-emerald-500/10' : 'border-ink-200/90'
+      }`}
+    >
       {/* Match Header + Capability Pills */}
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-500">
         <div className="flex flex-wrap items-center gap-1.5">
