@@ -238,15 +238,18 @@ export function SpinWheelGame({ api, user, onUserUpdate, onToast }) {
               <div className="font-mono text-lg font-extrabold text-white">
                 {spinning ? '...' : lastResult ? `${lastResult.segment.multiplier}x` : 'SPIN'}
               </div>
-              {!spinning && lastResult && (
-                <div
-                  className={`text-[10px] font-bold ${
-                    lastResult.payout >= lastResult.stake ? 'text-teal-400' : 'text-slate-400'
-                  }`}
-                >
-                  {lastResult.payout > 0 ? `+Ṁ${lastResult.payout}` : 'Miss'}
-                </div>
-              )}
+              {!spinning && lastResult && (() => {
+                const net = Math.round(Number(lastResult.netProfit ?? (lastResult.payout - lastResult.stake)) * 100) / 100
+                return (
+                  <div
+                    className={`text-[10px] font-bold ${
+                      net >= 0 ? 'text-teal-400' : 'text-rose-400'
+                    }`}
+                  >
+                    {net >= 0 ? `+Ṁ${net}` : `-Ṁ${Math.abs(net)}`}
+                  </div>
+                )
+              })()}
             </div>
           </div>
 
@@ -293,6 +296,14 @@ export function SpinWheelGame({ api, user, onUserUpdate, onToast }) {
                 <span className="font-mono">Bal: Ṁ{Math.floor(user?.balance || 0)}</span>
               </div>
               <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-label="Decrease stake"
+                  onClick={() => setStake((s) => Math.max(1, Math.floor(Number(s) - 10)))}
+                  className="rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2.5 text-sm font-extrabold text-no-600 hover:bg-no-500/10"
+                >
+                  −
+                </button>
                 <input
                   id="spin-stake-input"
                   name="spinStake"
@@ -301,12 +312,20 @@ export function SpinWheelGame({ api, user, onUserUpdate, onToast }) {
                   max="5000"
                   value={stake}
                   onChange={(e) => setStake(e.target.value)}
-                  className="min-w-0 flex-1 rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2.5 font-mono text-base font-bold text-ink-900 outline-none focus:border-primary-500"
+                  className="min-w-0 flex-1 rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2.5 text-center font-mono text-base font-bold text-ink-900 outline-none focus:border-primary-500"
                 />
                 <button
                   type="button"
+                  aria-label="Increase stake"
+                  onClick={() => setStake((s) => Math.min(5000, Math.floor(Number(s) + 10)))}
+                  className="rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2.5 text-sm font-extrabold text-yes-600 hover:bg-yes-500/10"
+                >
+                  +
+                </button>
+                <button
+                  type="button"
                   onClick={() => setStake((s) => Math.max(1, Math.floor(Number(s) / 2)))}
-                  className="rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2.5 text-xs font-bold text-ink-700 hover:bg-ink-100"
+                  className="rounded-xl border border-ink-200 bg-canvas-50 px-2.5 py-2.5 text-xs font-bold text-ink-700 hover:bg-ink-100"
                 >
                   ½
                 </button>
@@ -315,7 +334,7 @@ export function SpinWheelGame({ api, user, onUserUpdate, onToast }) {
                   onClick={() =>
                     setStake((s) => Math.min(5000, Math.max(1, Math.floor(Number(s) * 2))))
                   }
-                  className="rounded-xl border border-ink-200 bg-canvas-50 px-3 py-2.5 text-xs font-bold text-ink-700 hover:bg-ink-100"
+                  className="rounded-xl border border-ink-200 bg-canvas-50 px-2.5 py-2.5 text-xs font-bold text-ink-700 hover:bg-ink-100"
                 >
                   2×
                 </button>

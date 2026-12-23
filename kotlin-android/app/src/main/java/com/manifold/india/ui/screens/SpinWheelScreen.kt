@@ -21,8 +21,10 @@ import androidx.compose.ui.unit.sp
 import com.manifold.india.data.SpinConfig
 import com.manifold.india.data.SpinResult
 import com.manifold.india.ui.theme.ManifoldAmber
+import com.manifold.india.ui.theme.ManifoldCoralNo
 import com.manifold.india.ui.theme.ManifoldTealYes
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -87,19 +89,21 @@ fun SpinWheelScreen(
         }
 
         lastResult?.let { res ->
+            val net = res.netProfit
             Card(
                 colors = CardDefaults.cardColors(
-                    containerColor = if (res.payout > 0) ManifoldTealYes.copy(alpha = 0.15f)
-                    else MaterialTheme.colorScheme.surface
+                    containerColor = if (net >= 0) ManifoldTealYes.copy(alpha = 0.15f)
+                    else ManifoldCoralNo.copy(alpha = 0.15f)
                 ),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = if (res.payout > 0) "Landed ${res.segment.label} • +Ṁ${res.payout}" else "Landed 0x",
+                    text = if (net >= 0) "Landed ${res.segment.label} • +Ṁ${"%.1f".format(net)}"
+                           else "Landed ${res.segment.label} • -Ṁ${"%.1f".format(abs(net))}",
                     modifier = Modifier.padding(12.dp),
                     fontWeight = FontWeight.Bold,
-                    color = if (res.payout > 0) ManifoldTealYes else MaterialTheme.colorScheme.onSurface
+                    color = if (net >= 0) ManifoldTealYes else ManifoldCoralNo
                 )
             }
         }
@@ -115,13 +119,33 @@ fun SpinWheelScreen(
             }
         }
 
-        OutlinedTextField(
-            value = stakeText,
-            onValueChange = { stakeText = it },
-            label = { Text("Stake (Ṁ)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilledTonalButton(
+                onClick = {
+                    val cur = stakeText.toIntOrNull() ?: 50
+                    stakeText = (cur - 10).coerceAtLeast(1).toString()
+                },
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+            ) { Text("−", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = ManifoldCoralNo) }
+            OutlinedTextField(
+                value = stakeText,
+                onValueChange = { stakeText = it },
+                label = { Text("Stake (Ṁ)") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            FilledTonalButton(
+                onClick = {
+                    val cur = stakeText.toIntOrNull() ?: 50
+                    stakeText = (cur + 10).coerceAtMost(5000).toString()
+                },
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+            ) { Text("+", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = ManifoldTealYes) }
+        }
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(10, 50, 250, 1000).forEach { amt ->
