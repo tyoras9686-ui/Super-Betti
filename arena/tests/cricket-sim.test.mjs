@@ -85,3 +85,53 @@ test('Full 20-over + 2nd innings chase stress simulation settles every Per-Ball 
   const totalRows = settledRows.reduce((s, r) => s + r.cnt, 0)
   assert.equal(totalRows, totalPlaced)
 })
+
+test('Static LocalBrowserEngine settles Per-Ball, Per-Over, and preserves CPMM probability curve', async () => {
+  const mem = new Map()
+  globalThis.localStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+  }
+  const origSetInterval = globalThis.setInterval
+  globalThis.setInterval = () => 0
+  try {
+    const { getLocalEngine } = await import('../client/localEngine.js')
+    const eng = getLocalEngine()
+
+    // 1. CPMM sanity: buying YES moves NIFTY prob slightly up (NOT 0%)
+    const mktRes = await eng.handle('/api/markets', { method: 'GET' }, 'player-you')
+    const nifty = mktRes.markets.find((m) => m.id === 'mkt-nifty-25k')
+    const beforeP = nifty.prob
+    const betRes = await eng.handle(`/api/markets/${nifty.id}/bet`, { method: 'POST', body: { outcome: 'YES', amount: 50 } }, 'player-you')
+    assert.ok(betRes.market.prob > beforeP && betRes.market.prob < 0.7, `Unexpected post-bet prob ${betRes.market.prob}`)
+
+    // 2. Per-Ball lock -> forced SIX -> exact WON settlement
+    const mRes = await eng.handle('/api/cricket/matches', { method: 'GET' }, 'player-you')
+    const live = mRes.matches.find((m) => m.status === 'LIVE')
+    const lockBall = await eng.handle(
+      `/api/cricket/matches/${live.id}/micro-bet`,
+      { method: 'POST', body: { scope: 'ball', pick: 'SIX', stake: 50, autoBowl: false } },
+      'player-you'
+    )
+    assert.equal(lockBall.bet.status, 'PENDING')
+
+    const bowled = await eng.handle(`/api/cricket/matches/${live.id}/ball`, { method: 'POST', body: { outcome: 'SIX' } }, 'player-you')
+    assert.equal(bowled.settledMicroBets.length, 1)
+    assert.equal(bowled.settledMicroBets[0].status, 'WON')
+    assert.equal(bowled.settledMicroBets[0].payout, 675)
+
+    // 3. Per-Over lock -> /over -> settles cleanly
+    const targetOv = live.currentOverMarkets.targetOver
+    const lockOv = await eng.handle(
+      `/api/cricket/matches/${live.id}/micro-bet`,
+      { method: 'POST', body: { scope: 'over', targetOver: targetOv, pick: 'OVER_ODD', stake: 40 } },
+      'player-you'
+    )
+    assert.equal(lockOv.bet.status, 'PENDING')
+    const ovDone = await eng.handle(`/api/cricket/matches/${live.id}/over`, { method: 'POST' }, 'player-you')
+    assert.ok(ovDone.settledMicroBets.some((b) => b.id === lockOv.bet.id && ['WON', 'LOST', 'VOID'].includes(b.status)))
+  } finally {
+    globalThis.setInterval = origSetInterval
+  }
+})
