@@ -1,5 +1,6 @@
 package com.manifold.india
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -40,13 +41,16 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun ManifoldIndiaApp() {
     val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("super_betti_prefs", Context.MODE_PRIVATE) }
     val api = remember { ArenaApiClient(context) }
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
     // Tabs: 0=Home, 1=Cricket, 2=Rooms, 3=GamesHub (Spin/Aviator/Mines), 4=Account, 5=Admin
     var tab by remember { mutableStateOf(0) }
-    var gameSubTab by remember { mutableStateOf(0) } // 0=Spin, 1=Aviator, 2=Mines
+    var gameSubTab by remember { mutableStateOf(0) } // 0=Spin, 1=Aviator, 2=Mines, 3=Cards
+    var showGuides by remember { mutableStateOf(false) }
+    var showTutorial by remember { mutableStateOf(!prefs.getBoolean("onboarding_done_v1", false)) }
     var lang by remember { mutableStateOf("en") }
     var user by remember { mutableStateOf<UserProfile?>(null) }
     var matches by remember { mutableStateOf<List<CricketMatch>>(emptyList()) }
@@ -122,6 +126,9 @@ fun ManifoldIndiaApp() {
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showGuides = true }) {
+                        Icon(Icons.Default.HelpOutline, contentDescription = tr(lang, "guides"))
+                    }
                     if (user?.role == "admin") {
                         IconButton(onClick = { tab = 5 }) {
                             Icon(Icons.Default.AdminPanelSettings, contentDescription = tr(lang, "admin"))
@@ -456,5 +463,34 @@ fun ManifoldIndiaApp() {
                 }
             }
         }
+    }
+
+    if (showGuides) {
+        val initialGuide = when (tab) {
+            0, 1 -> "cricket_ball"
+            2 -> "rooms"
+            3 -> when (gameSubTab) {
+                0 -> "spin"
+                1 -> "aviator"
+                2 -> "mines"
+                else -> "teenpatti"
+            }
+            else -> "cricket_ball"
+        }
+        GameGuideDialog(
+            initialGuideId = initialGuide,
+            onDismiss = { showGuides = false },
+            onReplayTutorial = { showTutorial = true },
+        )
+    }
+
+    if (showTutorial) {
+        FirstUserTutorialDialog(
+            onFinish = {
+                prefs.edit().putBoolean("onboarding_done_v1", true).apply()
+                showTutorial = false
+            },
+            onBrowseGuides = { showGuides = true },
+        )
     }
 }

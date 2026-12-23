@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Download, Grid3X3, Moon, PlusCircle, Shield, SlidersHorizontal, Spade, Sun, TrendingUp, Trophy, UserCircle2, Users, X } from 'lucide-react'
+import { BookOpen, Download, Grid3X3, HelpCircle, Moon, PlusCircle, Shield, SlidersHorizontal, Spade, Sun, TrendingUp, Trophy, UserCircle2, Users, X } from 'lucide-react'
 import { APK_DOWNLOAD_URL, callApi, subscribeLiveUpdates } from './apiClient'
 import { AccountModal } from './components/AccountModal'
 import { AdminDashboard } from './components/AdminDashboard'
@@ -7,11 +7,14 @@ import { AviatorGame } from './components/AviatorGame'
 import { BetModal } from './components/BetModal'
 import { CardTablesGame } from './components/CardTablesGame'
 import { FeedContractCard } from './components/FeedContractCard'
+import { FirstUserTutorial } from './components/FirstUserTutorial'
+import { GameGuideModal } from './components/GameGuideModal'
 import { MinesGame } from './components/MinesGame'
 import { PlayTogetherPanel } from './components/PlayTogetherPanel'
 import { ManifoldCraneLogo, MobileBottomBar, Sidebar } from './components/Sidebar'
 import { SpinWheelGame } from './components/SpinWheelGame'
 import { SportsMatchCard } from './components/SportsMatchCard'
+import { getGuideIdForTab } from './gameGuides'
 import { LANGUAGES, t } from './i18n'
 
 export function App() {
@@ -38,8 +41,32 @@ export function App() {
   const [accountOpen, setAccountOpen] = useState(isAdminUrl && !localStorage.getItem('sb_token'))
   const [createOpen, setCreateOpen] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [guideOpen, setGuideOpen] = useState(false)
+  const [guideInitialId, setGuideInitialId] = useState('cricket_ball')
+  const [tutorialOpen, setTutorialOpen] = useState(() => {
+    if (typeof window === 'undefined' || isAdminUrl) return false
+    try {
+      return !localStorage.getItem('sb_onboarding_done_v1')
+    } catch {
+      return false
+    }
+  })
   const [newMkt, setNewMkt] = useState({ category: 'cricket', question: '', description: '', prob: 50 })
   const [toastMsg, setToastMsg] = useState(null)
+
+  function openGuide(id) {
+    setGuideInitialId(id || getGuideIdForTab(activeTab))
+    setGuideOpen(true)
+  }
+
+  function closeTutorial() {
+    try {
+      localStorage.setItem('sb_onboarding_done_v1', '1')
+    } catch {
+      // ignore storage errors
+    }
+    setTutorialOpen(false)
+  }
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark)
@@ -302,6 +329,14 @@ export function App() {
           </span>
         </button>
         <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => openGuide()}
+            aria-label="Game Guides"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-ink-200 bg-canvas-50 text-primary-600"
+          >
+            <HelpCircle className="h-4 w-4" />
+          </button>
           <a
             href={APK_DOWNLOAD_URL}
             download="superbetti.apk"
@@ -335,11 +370,39 @@ export function App() {
           toggleDark={() => setDark((d) => !d)}
           onCreateMarket={() => setCreateOpen(true)}
           onOpenAccount={() => setAccountOpen(true)}
+          onOpenGuides={() => openGuide()}
           onRefill={handleRefill}
         />
 
         {/* Main Column */}
         <main className="col-span-7 min-w-0 py-3 px-3 sm:py-4 lg:px-2">
+          {activeTab !== 'admin' && (
+            <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-ink-200 bg-canvas-0 px-3 py-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <BookOpen className="h-4 w-4 shrink-0 text-primary-600" />
+                <span className="truncate text-xs font-medium text-ink-600">
+                  New here? Check rules, odds &amp; strategy for every game.
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setTutorialOpen(true)}
+                  className="rounded-lg px-2 py-1 text-[11px] font-bold text-ink-600 hover:bg-ink-100 hover:text-ink-900"
+                >
+                  Tutorial
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openGuide()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-primary-600/10 px-2.5 py-1 text-[11px] font-bold text-primary-600 hover:bg-primary-600/20"
+                >
+                  <HelpCircle className="h-3.5 w-3.5" />
+                  Guide
+                </button>
+              </div>
+            </div>
+          )}
           {activeTab === 'home' && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
@@ -692,6 +755,16 @@ export function App() {
               <button
                 onClick={() => {
                   setMobileMenuOpen(false)
+                  openGuide()
+                }}
+                className="flex items-center gap-2 rounded-xl border border-primary-600/30 bg-primary-600/10 px-3 py-2.5 text-primary-600"
+              >
+                <BookOpen className="h-4 w-4 shrink-0" />
+                <span className="truncate">{t(lang, 'guides')}</span>
+              </button>
+              <button
+                onClick={() => {
+                  setMobileMenuOpen(false)
                   setCreateOpen(true)
                 }}
                 className="flex items-center gap-2 rounded-xl border border-yes-500/40 bg-yes-500/10 px-3 py-2.5 text-yes-600"
@@ -820,6 +893,19 @@ export function App() {
           </form>
         </div>
       )}
+
+      <GameGuideModal
+        open={guideOpen}
+        initialGuideId={guideInitialId}
+        onClose={() => setGuideOpen(false)}
+        onReplayTutorial={() => setTutorialOpen(true)}
+      />
+
+      <FirstUserTutorial
+        open={tutorialOpen}
+        onClose={closeTutorial}
+        onOpenGuides={() => openGuide('cricket_ball')}
+      />
 
       {toastMsg && (
         <div

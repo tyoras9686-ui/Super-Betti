@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   Disc,
   Download,
   Flame,
@@ -60,6 +61,7 @@ export function Sidebar({
   toggleDark,
   onCreateMarket,
   onOpenAccount,
+  onOpenGuides,
   onRefill,
 }) {
   return (
@@ -122,6 +124,14 @@ export function Sidebar({
             ))}
           </select>
         </div>
+
+        <button
+          onClick={onOpenGuides}
+          className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-ink-600 transition hover:bg-primary-100/70 hover:text-ink-900"
+        >
+          <BookOpen className="h-5 w-5 shrink-0 text-primary-600" />
+          <span className="truncate">{t(lang, 'guides')}</span>
+        </button>
 
         <button
           onClick={toggleDark}
