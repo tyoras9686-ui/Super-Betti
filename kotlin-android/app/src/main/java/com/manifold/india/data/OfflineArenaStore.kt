@@ -197,6 +197,7 @@ class OfflineArenaStore(context: Context) {
             put("matches", matches)
             put("markets", markets)
             put("rooms", rooms)
+            put("cricketMicroBets", JSONArray())
             put("positions", JSONObject())
         }
     }
@@ -283,6 +284,10 @@ class OfflineArenaStore(context: Context) {
             } else null
             val rbArr = m.optJSONArray("recentBalls")
             val rb = if (rbArr != null) List(rbArr.length()) { j -> rbArr.getString(j) } else listOf("1", "4", "•")
+            val obArr = m.optJSONArray("overBalls")
+            val ob = if (obArr != null) List(obArr.length()) { j -> obArr.getString(j) } else emptyList()
+            val curOverRuns = ob.sumOf { t -> when (t) { "W", "•", "0" -> 0; else -> t.toIntOrNull() ?: 0 } }
+            val nextLabel = "${balls / 6}.${(balls % 6) + 1}"
             CricketMatch(
                 id = m.getString("id"),
                 title = m.getString("title"),
@@ -304,7 +309,178 @@ class OfflineArenaStore(context: Context) {
                 crr = crr,
                 rrr = rrr,
                 recentBalls = rb,
+                innings = inn,
+                nextBallLabel = nextLabel,
+                currentOver = min(20, (balls / 6) + 1),
+                ballsInOver = balls % 6,
+                overBalls = ob,
+                currentOverRuns = curOverRuns,
             )
+        }
+    }
+
+    private fun microArray(): JSONArray {
+        if (!root.has("cricketMicroBets")) root.put("cricketMicroBets", JSONArray())
+        return root.getJSONArray("cricketMicroBets")
+    }
+
+    private fun evalBallPick(pick: String, runs: Int, isWkt: Boolean): Boolean = when (pick) {
+        "DOT" -> !isWkt && runs == 0
+        "RUN_1" -> !isWkt && runs == 1
+        "RUN_2_3" -> !isWkt && (runs == 2 || runs == 3)
+        "FOUR" -> !isWkt && runs == 4
+        "SIX" -> !isWkt && runs == 6
+        "BOUNDARY" -> !isWkt && (runs == 4 || runs == 6)
+        "WICKET" -> isWkt
+        "ODD" -> isWkt || runs % 2 == 1
+        "EVEN" -> !isWkt && runs % 2 == 0
+        else -> false
+    }
+
+    private fun evalOverPick(pick: String, totalRuns: Int, wkts: Int, boundaries: Int): Boolean {
+        return when {
+            pick == "OVER_BOUNDARY_YES" -> boundaries > 0
+            pick == "OVER_BOUNDARY_NO" -> boundaries == 0
+            pick == "OVER_WICKET_YES" -> wkts > 0
+            pick == "OVER_ODD" -> totalRuns % 2 == 1
+            pick == "OVER_EVEN" -> totalRuns % 2 == 0
+            pick.startsWith("OVER_LOW_") -> totalRuns <= (pick.split("_").getOrNull(2)?.toIntOrNull() ?: 6)
+            pick.startsWith("OVER_MID_") -> {
+                val p = pick.split("_")
+                totalRuns in (p.getOrNull(2)?.toIntOrNull() ?: 7)..(p.getOrNull(3)?.toIntOrNull() ?: 10)
+            }
+            pick.startsWith("OVER_HIGH_") -> totalRuns >= (pick.split("_").getOrNull(2)?.toIntOrNull() ?: 11)
+            pick.startsWith("OVER_LINE_NO_") -> totalRuns < (pick.split("_").getOrNull(3)?.toIntOrNull() ?: 8)
+            pick.startsWith("OVER_LINE_YES_") -> totalRuns >= (pick.split("_").getOrNull(3)?.toIntOrNull() ?: 8)
+            else -> false
+        }
+    }
+
+    private fun settleMicro(b: JSONObject, won: Boolean, actual: String, isVoid: Boolean = false) {
+        val stake = b.getDouble("stake")
+        val mult = b.getDouble("multiplier")
+        val pay = if (isVoid) stake else if (won) min(25000.0, ((stake * mult) * 100).roundToInt() / 100.0) else 0.0
+        b.put("status", if (isVoid) "VOID" else if (won) "WON" else "LOST")
+        b.put("payout", pay)
+        b.put("actualOutcome", actual)
+        val u = findUserObj(b.optString("userId", "player-you"))
+        if (pay > 0) {
+            u.put("balance", u.getDouble("balance") + pay)
+            if (!isVoid) u.put("totalWon", u.optDouble("totalWon", 0.0) + pay)
+        }
+        if (!isVoid && !won) {
+            u.put("winStreak", 0)
+            u.put("cashbackVault", u.optDouble("cashbackVault", 0.0) + (((stake * 0.08) * 100).roundToInt() / 100.0))
+        } else if (won) {
+            u.put("winStreak", u.optInt("winStreak", 0) + 1)
+        }
+    }
+
+    fun getCricketMicroBets(userId: String, matchId: String?): List<CricketMicroBet> {
+        val arr = microArray()
+        val out = mutableListOf<CricketMicroBet>()
+        for (i in 0 until arr.length()) {
+            val b = arr.getJSONObject(i)
+            if (b.optString("userId") == userId && (matchId == null || b.optString("matchId") == matchId)) {
+                out.add(
+                    CricketMicroBet(
+                        id = b.getString("id"),
+                        matchId = b.getString("matchId"),
+                        scope = b.getString("scope"),
+                        targetOver = b.getInt("targetOver"),
+                        targetBall = if (b.isNull("targetBall")) null else b.optInt("targetBall"),
+                        pick = b.getString("pick"),
+                        stake = b.getDouble("stake"),
+                        multiplier = b.getDouble("multiplier"),
+                        status = b.optString("status", "PENDING"),
+                        payout = b.optDouble("payout", 0.0),
+                        actualOutcome = if (b.isNull("actualOutcome")) null else b.optString("actualOutcome"),
+                    )
+                )
+            }
+        }
+        return out.take(30)
+    }
+
+    fun placeCricketMicroBet(
+        userId: String,
+        matchId: String,
+        scope: String,
+        targetOver: Int?,
+        pick: String,
+        stake: Double,
+        autoBowl: Boolean,
+    ): Pair<CricketMicroBet, Double> {
+        val u = findUserObj(userId)
+        if (stake < 10.0 || stake > 5000.0) throw IllegalStateException("Stake must be 10..5000 CC")
+        if (u.getDouble("balance") < stake) throw IllegalStateException("Insufficient Curiosity Coins")
+        val arr = root.getJSONArray("matches")
+        var matchObj: JSONObject? = null
+        for (i in 0 until arr.length()) {
+            val m = arr.getJSONObject(i)
+            if (m.getString("id") == matchId) { matchObj = m; break }
+        }
+        if (matchObj == null || matchObj.getString("status") != "LIVE") throw IllegalStateException("Match is not LIVE")
+
+        val inn = matchObj.optInt("innings", 1)
+        val balls = if (inn == 1) matchObj.getInt("balls_a") else matchObj.getInt("balls_b")
+        val curOver = min(20, (balls / 6) + 1)
+        val resOver = targetOver ?: if ((balls % 6) <= 3) curOver else min(20, curOver + 1)
+        val ballMults = mapOf(
+            "DOT" to 2.40, "RUN_1" to 2.55, "RUN_2_3" to 8.50,
+            "FOUR" to 6.80, "SIX" to 13.50, "BOUNDARY" to 4.30,
+            "WICKET" to 16.0, "ODD" to 1.92, "EVEN" to 1.92,
+        )
+        val mult = if (scope == "ball") ballMults[pick] ?: 2.0 else when {
+            pick.startsWith("OVER_LINE_") -> 1.94
+            pick.startsWith("OVER_LOW_") -> 2.35
+            pick.startsWith("OVER_MID_") -> 2.65
+            pick.startsWith("OVER_HIGH_") -> 2.75
+            pick == "OVER_WICKET_YES" -> 3.40
+            else -> 1.92
+        }
+
+        u.put("balance", u.getDouble("balance") - stake)
+        u.put("totalWagered", u.optDouble("totalWagered", 0.0) + stake)
+        val id = "cmb-${System.currentTimeMillis()}-${Random.nextInt(100, 999)}"
+        val obj = JSONObject().apply {
+            put("id", id); put("matchId", matchId); put("userId", userId)
+            put("scope", scope); put("innings", inn); put("targetOver", resOver)
+            if (scope == "ball") put("targetBall", balls) else put("targetBall", JSONObject.NULL)
+            put("pick", pick); put("stake", stake); put("multiplier", mult)
+            put("status", "PENDING"); put("payout", 0.0); put("actualOutcome", JSONObject.NULL)
+        }
+        val existing = microArray()
+        val updated = JSONArray().apply { put(obj); for (i in 0 until existing.length()) put(existing.get(i)) }
+        root.put("cricketMicroBets", updated)
+        save()
+
+        if (autoBowl && scope == "ball") simulateBall(matchId, null)
+
+        val item = CricketMicroBet(
+            id = id, matchId = matchId, scope = scope, targetOver = resOver,
+            targetBall = if (scope == "ball") balls else null, pick = pick, stake = stake,
+            multiplier = mult, status = obj.optString("status", "PENDING"),
+            payout = obj.optDouble("payout", 0.0),
+            actualOutcome = if (obj.isNull("actualOutcome")) null else obj.optString("actualOutcome"),
+        )
+        return item to u.getDouble("balance")
+    }
+
+    fun simulateOver(matchId: String) {
+        val arr = root.getJSONArray("matches")
+        var m: JSONObject? = null
+        for (i in 0 until arr.length()) {
+            if (arr.getJSONObject(i).getString("id") == matchId) { m = arr.getJSONObject(i); break }
+        }
+        if (m == null || m.getString("status") != "LIVE") return
+        val startInn = m.optInt("innings", 1)
+        val balls = if (startInn == 1) m.getInt("balls_a") else m.getInt("balls_b")
+        val needed = 6 - (balls % 6)
+        repeat(needed) {
+            if (m.getString("status") == "LIVE" && m.optInt("innings", 1) == startInn) {
+                simulateBall(matchId, null)
+            }
         }
     }
 
@@ -315,22 +491,57 @@ class OfflineArenaStore(context: Context) {
             if (m.getString("id") == matchId && m.getString("status") == "LIVE") {
                 val runs = when (outcome) {
                     "SIX" -> 6
+                    "FOUR" -> 4
+                    "DOT" -> 0
                     "WICKET" -> 0
-                    else -> listOf(0, 1, 1, 2, 4, 6).random()
+                    else -> listOf(0, 0, 1, 1, 2, 4, 6).random()
                 }
-                val wkt = if (outcome == "WICKET") 1 else 0
+                val wkt = if (outcome == "WICKET") 1 else if (outcome == null && Random.nextDouble() < 0.048) 1 else 0
                 val tag = if (wkt == 1) "W" else if (runs == 0) "•" else runs.toString()
+                val actualLbl = if (wkt == 1) "Wicket" else if (runs == 0) "Dot (0)" else "$runs run(s)"
+                val inn = m.optInt("innings", 1)
+                val bowledIdx = if (inn == 1) m.getInt("balls_a") else m.getInt("balls_b")
+                val finishedOverNum = (bowledIdx / 6) + 1
+
                 val rb = m.optJSONArray("recentBalls") ?: JSONArray()
                 val list = MutableList(rb.length()) { j -> rb.getString(j) } + tag
                 m.put("recentBalls", JSONArray(list.takeLast(6)))
 
-                if (m.optInt("innings", 1) == 1) {
+                val ob = m.optJSONArray("overBalls") ?: JSONArray()
+                val overList = (MutableList(ob.length()) { j -> ob.getString(j) } + tag).toMutableList()
+
+                val mbArr = microArray()
+                for (j in 0 until mbArr.length()) {
+                    val b = mbArr.getJSONObject(j)
+                    if (b.optString("matchId") == matchId && b.optString("scope") == "ball" &&
+                        b.optInt("innings") == inn && b.optInt("targetBall") == bowledIdx && b.optString("status") == "PENDING"
+                    ) {
+                        settleMicro(b, evalBallPick(b.getString("pick"), runs, wkt == 1), "${bowledIdx / 6}.${(bowledIdx % 6) + 1}: $actualLbl")
+                    }
+                }
+
+                if (inn == 1) {
                     val b = m.getInt("balls_a") + 1
                     val s = m.getInt("score_a") + runs
                     val w = min(10, m.getInt("wickets_a") + wkt)
                     m.put("balls_a", b); m.put("score_a", s); m.put("wickets_a", w)
                     m.put("last_ball_event", "${b / 6}.${b % 6} ov (${m.getString("team_a_short")}): $s/$w")
-                    if (b >= 120 || w >= 10) { m.put("innings", 2); m.put("target", s + 1) }
+                    val ended = b >= 120 || w >= 10
+                    if (b % 6 == 0 || ended) {
+                        val totR = overList.sumOf { t -> when (t) { "W", "•", "0" -> 0; else -> t.toIntOrNull() ?: 0 } }
+                        val totW = overList.count { it == "W" }
+                        val totB = overList.count { it == "4" || it == "6" }
+                        for (j in 0 until mbArr.length()) {
+                            val obet = mbArr.getJSONObject(j)
+                            if (obet.optString("matchId") == matchId && obet.optString("scope") == "over" &&
+                                obet.optInt("innings") == 1 && obet.optInt("targetOver") == finishedOverNum && obet.optString("status") == "PENDING"
+                            ) {
+                                settleMicro(obet, evalOverPick(obet.getString("pick"), totR, totW, totB), "Ov $finishedOverNum: ${totR}r/${totW}w")
+                            }
+                        }
+                        overList.clear()
+                    }
+                    if (ended) { m.put("innings", 2); m.put("target", s + 1) }
                 } else {
                     val b = m.getInt("balls_b") + 1
                     val s = m.getInt("score_b") + runs
@@ -341,8 +552,24 @@ class OfflineArenaStore(context: Context) {
                     m.put("balls_b", b); m.put("score_b", s); m.put("wickets_b", w)
                     m.put("fair_win_prob_a", (probA * 1000).roundToInt() / 1000.0)
                     m.put("last_ball_event", "${b / 6}.${b % 6} ov (${m.getString("team_b_short")}): $s/$w (Need $need)")
-                    if (need == 0 || b >= 120 || w >= 10) m.put("status", "FINISHED")
+                    val finished = need == 0 || b >= 120 || w >= 10
+                    if (b % 6 == 0 || finished) {
+                        val totR = overList.sumOf { t -> when (t) { "W", "•", "0" -> 0; else -> t.toIntOrNull() ?: 0 } }
+                        val totW = overList.count { it == "W" }
+                        val totB = overList.count { it == "4" || it == "6" }
+                        for (j in 0 until mbArr.length()) {
+                            val obet = mbArr.getJSONObject(j)
+                            if (obet.optString("matchId") == matchId && obet.optString("scope") == "over" &&
+                                obet.optInt("innings") == 2 && obet.optInt("targetOver") == finishedOverNum && obet.optString("status") == "PENDING"
+                            ) {
+                                settleMicro(obet, evalOverPick(obet.getString("pick"), totR, totW, totB), "Ov $finishedOverNum: ${totR}r/${totW}w")
+                            }
+                        }
+                        overList.clear()
+                    }
+                    if (finished) m.put("status", "FINISHED")
                 }
+                m.put("overBalls", JSONArray(overList))
                 save()
                 return
             }

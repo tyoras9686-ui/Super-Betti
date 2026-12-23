@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.manifold.india.data.CricketMatch
+import com.manifold.india.data.CricketMicroBet
 import com.manifold.india.data.MarketItem
 import com.manifold.india.ui.theme.ManifoldCoralNo
 import com.manifold.india.ui.theme.ManifoldTealYes
@@ -30,10 +31,12 @@ import kotlin.math.roundToInt
 fun MarketsScreen(
     matches: List<CricketMatch>,
     markets: List<MarketItem>,
+    microBets: List<CricketMicroBet> = emptyList(),
     cricketOnly: Boolean,
     onSimBall: (String, String?) -> Unit,
+    onSimOver: (String) -> Unit = {},
     onBet: (MarketItem, String, Double) -> Unit,
-    onFancyBet: suspend (String, String, String, Double) -> String = { _, _, _, _ -> "" },
+    onPlaceMicroBet: suspend (matchId: String, scope: String, targetOver: Int?, pick: String, stake: Double, autoBowl: Boolean) -> Unit = { _, _, _, _, _, _ -> },
 ) {
     var betDialogTarget by remember { mutableStateOf<Pair<MarketItem, String>?>(null) }
     var stakeInput by remember { mutableStateOf("50") }
@@ -55,13 +58,17 @@ fun MarketsScreen(
                 match = match,
                 probA = linked?.prob ?: match.fairWinProbA,
                 linked = linked,
+                microBets = microBets.filter { it.matchId == match.id },
                 onSimBall = onSimBall,
+                onSimOver = onSimOver,
                 onInlineExchangeBet = { outcome, amt ->
                     if (linked != null && !linked.isResolved) {
                         onBet(linked, outcome, amt)
                     }
                 },
-                onFancyPlay = { fKind, pick, amt -> onFancyBet(match.id, fKind, pick, amt) },
+                onMicroPlay = { scopeType, tOver, pick, amt, autoBowl ->
+                    onPlaceMicroBet(match.id, scopeType, tOver, pick, amt, autoBowl)
+                },
                 onClickTeam = { outcome ->
                     if (linked != null && !linked.isResolved) {
                         betDialogTarget = linked to outcome
@@ -149,21 +156,25 @@ private fun MatchCard(
     match: CricketMatch,
     probA: Double,
     linked: MarketItem?,
+    microBets: List<CricketMicroBet>,
     onSimBall: (String, String?) -> Unit,
+    onSimOver: (String) -> Unit,
     onInlineExchangeBet: (String, Double) -> Unit,
-    onFancyPlay: suspend (String, String, Double) -> String,
+    onMicroPlay: suspend (String, Int?, String, Double, Boolean) -> Unit,
     onClickTeam: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var bookTab by remember { mutableStateOf("matchodds") } // matchodds | bookmaker | fancy
+    var bookTab by remember { mutableStateOf("perball") } // perball | perover | matchodds | bookmaker
+    var overTargetNext by remember { mutableStateOf(false) }
     var slipLabel by remember { mutableStateOf<String?>(null) }
-    var slipKind by remember { mutableStateOf("exchange") } // exchange | fancy
+    var slipKind by remember { mutableStateOf("exchange") } // exchange | ball | over
     var slipOutcome by remember { mutableStateOf("YES") }
-    var slipFancyKind by remember { mutableStateOf("ballbyball") }
+    var slipTargetOver by remember { mutableStateOf<Int?>(null) }
     var slipPick by remember { mutableStateOf("DOT") }
-    var slipStake by remember { mutableStateOf(100) }
-    var fancyStatusMsg by remember { mutableStateOf<String?>(null) }
+    var slipStake by remember { mutableStateOf(50) }
+    var busy by remember { mutableStateOf(false) }
 
+    val isLive = match.status == "LIVE"
     val pctA = (probA * 100).roundToInt()
     val pctB = 100 - pctA
     val decA = (1.0 / probA.coerceIn(0.05, 0.95))
@@ -172,6 +183,13 @@ private fun MatchCard(
     val bhavLayA = (bhavBackA + 3)
     val bhavBackB = ((decB - 1.0) * 100).roundToInt().coerceAtLeast(3)
     val bhavLayB = (bhavBackB + 3)
+
+    val canCurOver = isLive && match.ballsInOver <= 3
+    val targetOverNum = if (!canCurOver || overTargetNext) (match.currentOver + 1).coerceAtMost(20) else match.currentOver
+    val ballsRem = if (targetOverNum == match.currentOver) 6 - match.ballsInOver else 6
+    val runsSoFar = if (targetOverNum == match.currentOver) match.currentOverRuns else 0
+    val parLine = (runsSoFar + (ballsRem * 1.4).roundToInt()).coerceAtLeast(runsSoFar + 2)
+    val lowMax = (parLine - 2).coerceAtLeast(runsSoFar + 1)
 
     Card(
         shape = RoundedCornerShape(14.dp),
@@ -184,14 +202,72 @@ private fun MatchCard(
                 if (match.crr > 0.0) {
                     Text("CRR ${match.crr}${match.rrr?.let { " • RRR $it" } ?: ""}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
-                if (match.status == "LIVE") {
+                if (isLive) {
                     Text(" ● LIVE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEF4444))
                 }
             }
 
-            // Kingbr7-Style Sub-Tabs: Match Odds | Bookmaker | Fancy & Ball
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("matchodds" to "Match Odds", "bookmaker" to "Bookmaker", "fancy" to "Fancy & Ball").forEach { (id, lbl) ->
+            // Scoreboard Summary
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(match.teamAShort, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text("${match.scoreA}/${match.wicketsA} (${match.ballsA / 6}.${match.ballsA % 6})", fontSize = 11.sp)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(match.teamBShort, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text("${match.scoreB}/${match.wicketsB} (${match.ballsB / 6}.${match.ballsB % 6})", fontSize = 11.sp)
+                }
+            }
+
+            // Live Over Clock & 6 Ball Slots
+            if (isLive) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Next: ${match.nextBallLabel} ov • Ov ${match.currentOver} (${match.currentOverRuns}r)",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        for (idx in 0 until 6) {
+                            val tag = match.overBalls.getOrNull(idx)
+                            val bg = when (tag) {
+                                null -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                "6" -> Color(0xFFF59E0B)
+                                "4" -> ManifoldTealYes
+                                "W" -> ManifoldCoralNo
+                                else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                            }
+                            Text(
+                                text = tag ?: "${idx + 1}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (tag == "4" || tag == "W" || tag == "6") Color.White else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.background(bg, RoundedCornerShape(99.dp)).padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4 Sub-Tabs: Per-Ball | Per-Over | Match Odds | Bookmaker
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                listOf(
+                    "perball" to "Per-Ball",
+                    "perover" to "Per-Over",
+                    "matchodds" to "Odds",
+                    "bookmaker" to "Bhav"
+                ).forEach { (id, lbl) ->
                     val active = bookTab == id
                     Surface(
                         modifier = Modifier.weight(1f).clickable {
@@ -214,6 +290,79 @@ private fun MatchCard(
             }
 
             when (bookTab) {
+                "perball" -> {
+                    val ballChoices = listOf(
+                        Triple("DOT", "Dot 0", "2.4x"),
+                        Triple("RUN_1", "1 Run", "2.55x"),
+                        Triple("RUN_2_3", "2-3", "8.5x"),
+                        Triple("FOUR", "Four 4", "6.8x"),
+                        Triple("SIX", "Six 6", "13.5x"),
+                        Triple("BOUNDARY", "4/6", "4.3x"),
+                        Triple("WICKET", "Wkt", "16x"),
+                        Triple("ODD", "Odd", "1.92x"),
+                        Triple("EVEN", "Even", "1.92x"),
+                    )
+                    ballChoices.chunked(3).forEach { rowItems ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            rowItems.forEach { (pk, lbl, odds) ->
+                                FilledTonalButton(
+                                    enabled = isLive,
+                                    onClick = {
+                                        slipKind = "ball"
+                                        slipPick = pk
+                                        slipTargetOver = null
+                                        slipLabel = "Ball ${match.nextBallLabel}: $lbl ($odds)"
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(vertical = 4.dp, horizontal = 2.dp)
+                                ) {
+                                    Text("$lbl\n$odds", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+                "perover" -> {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (canCurOver) {
+                                FilterChip(selected = !overTargetNext, onClick = { overTargetNext = false }, label = { Text("Ov #${match.currentOver}", fontSize = 11.sp) })
+                            }
+                            FilterChip(selected = overTargetNext || !canCurOver, onClick = { overTargetNext = true }, label = { Text("Next Ov #${(match.currentOver + 1).coerceAtMost(20)}", fontSize = 11.sp) })
+                        }
+                        Text("$ballsRem balls left", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    val overChoices = listOf(
+                        Triple("OVER_LOW_$lowMax", "0–${lowMax}r", "2.35x"),
+                        Triple("OVER_MID_${lowMax + 1}_${parLine + 2}", "${lowMax + 1}–${parLine + 2}r", "2.65x"),
+                        Triple("OVER_HIGH_${parLine + 3}", "${parLine + 3}+r", "2.75x"),
+                        Triple("OVER_LINE_NO_$parLine", "NO <$parLine", "1.92x"),
+                        Triple("OVER_LINE_YES_$parLine", "YES ≥$parLine", "1.94x"),
+                        Triple("OVER_BOUNDARY_YES", "4/6 YES", "1.45x"),
+                        Triple("OVER_WICKET_YES", "Wkt YES", "3.4x"),
+                        Triple("OVER_ODD", "Odd Tot", "1.92x"),
+                        Triple("OVER_EVEN", "Even Tot", "1.92x"),
+                    )
+                    overChoices.chunked(3).forEach { rowItems ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            rowItems.forEach { (pk, lbl, odds) ->
+                                FilledTonalButton(
+                                    enabled = isLive,
+                                    onClick = {
+                                        slipKind = "over"
+                                        slipPick = pk
+                                        slipTargetOver = targetOverNum
+                                        slipLabel = "Ov #$targetOverNum: $lbl ($odds)"
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(vertical = 4.dp, horizontal = 2.dp)
+                                ) {
+                                    Text("$lbl\n$odds", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
                 "matchodds" -> {
                     ExchangeRunnerRow(
                         name = "${match.teamAShort} ${match.scoreA}/${match.wicketsA}",
@@ -242,7 +391,7 @@ private fun MatchCard(
                         }
                     )
                 }
-                "bookmaker" -> {
+                else -> {
                     BhavRunnerRow(
                         name = match.teamA,
                         backBhav = bhavBackA,
@@ -258,43 +407,9 @@ private fun MatchCard(
                         onLay = { slipKind = "exchange"; slipOutcome = "YES"; slipLabel = "BM KHAI ${match.teamBShort} @ $bhavLayB" },
                     )
                 }
-                else -> {
-                    Text("Next Ball Live Prediction", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(
-                            Triple("DOT", "Dot 0", "2.35x"),
-                            Triple("1_TO_3", "1–3", "2.05x"),
-                            Triple("BOUNDARY", "4/6", "3.75x"),
-                            Triple("WICKET", "Wkt", "12x"),
-                        ).forEach { (pk, lbl, odds) ->
-                            FilledTonalButton(
-                                onClick = {
-                                    slipKind = "fancy"; slipFancyKind = "ballbyball"; slipPick = pk; slipLabel = "Next Ball: $lbl ($odds)"
-                                },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(2.dp)
-                            ) { Text("$lbl\n$odds", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
-                        }
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilledTonalButton(
-                            onClick = { slipKind = "fancy"; slipFancyKind = "session"; slipPick = "NO"; slipLabel = "Session Line: NO (95)" },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = ManifoldCoralNo.copy(alpha = 0.16f))
-                        ) { Text("Session NO (95)", fontSize = 11.sp, color = ManifoldCoralNo, fontWeight = FontWeight.Bold) }
-                        FilledTonalButton(
-                            onClick = { slipKind = "fancy"; slipFancyKind = "session"; slipPick = "YES"; slipLabel = "Session Line: YES (105)" },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0xFF0EA5E9).copy(alpha = 0.16f))
-                        ) { Text("Session YES (105)", fontSize = 11.sp, color = Color(0xFF0284C7), fontWeight = FontWeight.Bold) }
-                    }
-                    fancyStatusMsg?.let { msg ->
-                        Text(msg, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ManifoldTealYes)
-                    }
-                }
             }
 
-            // Inline Bet Slip directly beneath runner
+            // Inline Bet Slip directly beneath tabs
             slipLabel?.let { title ->
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -315,60 +430,104 @@ private fun MatchCard(
                                 ) { Text("+$c", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
                             }
                         }
-                        Button(
-                            onClick = {
-                                val st = slipStake.toDouble()
-                                if (slipKind == "fancy") {
-                                    scope.launch {
-                                        val msg = onFancyPlay(slipFancyKind, slipPick, st)
-                                        if (msg.isNotBlank()) fancyStatusMsg = msg
+                        if (slipKind == "ball") {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    enabled = !busy,
+                                    onClick = {
+                                        val st = slipStake.toDouble()
+                                        busy = true
+                                        scope.launch {
+                                            onMicroPlay("ball", null, slipPick, st, false)
+                                            busy = false; slipLabel = null
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Lock Ṁ$slipStake", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                Button(
+                                    enabled = !busy,
+                                    onClick = {
+                                        val st = slipStake.toDouble()
+                                        busy = true
+                                        scope.launch {
+                                            onMicroPlay("ball", null, slipPick, st, true)
+                                            busy = false; slipLabel = null
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Bet & Bowl", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                            }
+                        } else {
+                            Button(
+                                enabled = !busy,
+                                onClick = {
+                                    val st = slipStake.toDouble()
+                                    if (slipKind == "over") {
+                                        busy = true
+                                        scope.launch {
+                                            onMicroPlay("over", slipTargetOver, slipPick, st, false)
+                                            busy = false; slipLabel = null
+                                        }
+                                    } else {
+                                        onInlineExchangeBet(slipOutcome, st)
                                         slipLabel = null
                                     }
-                                } else {
-                                    onInlineExchangeBet(slipOutcome, st)
-                                    slipLabel = null
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                        ) {
-                            Text("Confirm Ṁ$slipStake", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                            ) {
+                                Text("Confirm Ṁ$slipStake", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
             }
 
-            if (match.recentBalls.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    match.recentBalls.forEach { b ->
-                        val bg = when (b) {
-                            "6" -> Color(0xFFF59E0B)
-                            "4" -> ManifoldTealYes
-                            "W" -> ManifoldCoralNo
-                            else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
+            // Open & Settled Ball/Over Micro-Slips on Match
+            if (microBets.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("Your Ball & Over Slips", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    microBets.take(4).forEach { b ->
+                        val statusColor = when (b.status) {
+                            "WON" -> ManifoldTealYes
+                            "PENDING" -> Color(0xFFD97706)
+                            else -> ManifoldCoralNo
                         }
-                        Text(
-                            text = b,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (b == "4" || b == "W" || b == "6") Color.White else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.background(bg, RoundedCornerShape(99.dp)).padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
+                        val statusText = when (b.status) {
+                            "WON" -> "WON +Ṁ${b.payout.roundToInt()}"
+                            "PENDING" -> "PENDING Ṁ${b.stake.roundToInt()}"
+                            "VOID" -> "REFUND Ṁ${b.stake.roundToInt()}"
+                            else -> "LOST (${b.actualOutcome ?: "Miss"})"
+                        }
+                        val label = if (b.scope == "ball") "Ball ${(b.targetBall ?: 0) / 6}.${((b.targetBall ?: 0) % 6) + 1}" else "Ov #${b.targetOver}"
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("$label • ${b.pick}", fontSize = 11.sp)
+                            Text(statusText, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = statusColor)
+                        }
                     }
                 }
             }
 
             Text(match.lastBallEvent, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (match.status == "LIVE") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { onSimBall(match.id, null) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
-                        Text("Ball", fontSize = 12.sp)
+            if (isLive) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { onSimBall(match.id, null) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text("+Ball", fontSize = 11.sp)
                     }
-                    OutlinedButton(onClick = { onSimBall(match.id, "SIX") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
-                        Text("+6", fontSize = 12.sp, color = ManifoldTealYes)
+                    OutlinedButton(onClick = { onSimOver(match.id) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text("+Over", fontSize = 11.sp)
                     }
-                    OutlinedButton(onClick = { onSimBall(match.id, "WICKET") }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
-                        Text("Wkt", fontSize = 12.sp, color = ManifoldCoralNo)
+                    OutlinedButton(onClick = { onSimBall(match.id, "SIX") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text("+6", fontSize = 11.sp, color = ManifoldTealYes)
+                    }
+                    OutlinedButton(onClick = { onSimBall(match.id, "WICKET") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text("Wkt", fontSize = 11.sp, color = ManifoldCoralNo)
                     }
                 }
             }

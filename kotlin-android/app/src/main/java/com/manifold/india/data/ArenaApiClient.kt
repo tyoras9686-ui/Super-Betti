@@ -115,6 +115,9 @@ class ArenaApiClient(
                     val m = arr.getJSONObject(i)
                     val rbArr = m.optJSONArray("recentBalls")
                     val recent = if (rbArr != null) List(rbArr.length()) { j -> rbArr.getString(j) } else emptyList()
+                    val clock = m.optJSONObject("clock")
+                    val obArr = clock?.optJSONArray("overBalls")
+                    val overBalls = if (obArr != null) List(obArr.length()) { j -> obArr.getString(j) } else emptyList()
                     CricketMatch(
                         id = m.getString("id"),
                         title = m.getString("title"),
@@ -136,6 +139,12 @@ class ArenaApiClient(
                         crr = m.optDouble("crr", 0.0),
                         rrr = if (m.isNull("rrr")) null else m.optDouble("rrr"),
                         recentBalls = recent,
+                        innings = m.optInt("innings", 1),
+                        nextBallLabel = clock?.optString("nextBallLabel", "0.1") ?: "0.1",
+                        currentOver = clock?.optInt("currentOver", 1) ?: 1,
+                        ballsInOver = clock?.optInt("ballsInCurrentOver", 0) ?: 0,
+                        overBalls = overBalls,
+                        currentOverRuns = clock?.optInt("currentOverRuns", 0) ?: 0,
                     )
                 }
             },
@@ -153,6 +162,64 @@ class ArenaApiClient(
             localCall = { offline.simulateBall(matchId, outcome) }
         )
     }
+
+    suspend fun simulateOver(matchId: String): Unit = withContext(Dispatchers.IO) {
+        withFallback(
+            remoteCall = {
+                postJson("/api/cricket/matches/$matchId/over", JSONObject())
+                Unit
+            },
+            localCall = { offline.simulateOver(matchId) }
+        )
+    }
+
+    suspend fun getCricketMicroBets(matchId: String? = null): List<CricketMicroBet> = withContext(Dispatchers.IO) {
+        withFallback(
+            remoteCall = {
+                val q = if (matchId != null) "?matchId=$matchId" else ""
+                val arr = getJson("/api/cricket/micro-bets$q").getJSONArray("bets")
+                List(arr.length()) { i -> parseMicroBet(arr.getJSONObject(i)) }
+            },
+            localCall = { offline.getCricketMicroBets(userId, matchId) }
+        )
+    }
+
+    suspend fun placeCricketMicroBet(
+        matchId: String,
+        scope: String,
+        targetOver: Int?,
+        pick: String,
+        stake: Double,
+        autoBowl: Boolean = false,
+    ): Pair<CricketMicroBet, Double> = withContext(Dispatchers.IO) {
+        withFallback(
+            remoteCall = {
+                val res = postJson("/api/cricket/matches/$matchId/micro-bet", JSONObject().apply {
+                    put("scope", scope)
+                    if (targetOver != null) put("targetOver", targetOver)
+                    put("pick", pick)
+                    put("stake", stake)
+                    put("autoBowl", autoBowl)
+                })
+                parseMicroBet(res.getJSONObject("bet")) to res.getJSONObject("user").getDouble("balance")
+            },
+            localCall = { offline.placeCricketMicroBet(userId, matchId, scope, targetOver, pick, stake, autoBowl) }
+        )
+    }
+
+    private fun parseMicroBet(b: JSONObject) = CricketMicroBet(
+        id = b.getString("id"),
+        matchId = b.optString("match_id", b.optString("matchId", "")),
+        scope = b.optString("scope", "ball"),
+        targetOver = b.optInt("target_over", 1),
+        targetBall = if (b.isNull("target_ball")) null else b.optInt("target_ball"),
+        pick = b.getString("pick"),
+        stake = b.getDouble("stake"),
+        multiplier = b.getDouble("multiplier"),
+        status = b.optString("status", "PENDING"),
+        payout = b.optDouble("payout", 0.0),
+        actualOutcome = if (b.isNull("actual_outcome")) null else b.optString("actual_outcome"),
+    )
 
     suspend fun getMarkets(category: String? = null): List<MarketItem> = withContext(Dispatchers.IO) {
         withFallback(

@@ -29,6 +29,7 @@ export function App() {
   const [users, setUsers] = useState([])
   const [positions, setPositions] = useState([])
   const [matches, setMatches] = useState([])
+  const [microBets, setMicroBets] = useState([])
   const [markets, setMarkets] = useState([])
   const [aviatorState, setAviatorState] = useState(null)
   const [recentCrashes, setRecentCrashes] = useState([])
@@ -72,12 +73,13 @@ export function App() {
         throw err
       }
     }
-    const [usersRes, mktRes, matchRes, avRes, ovRes] = await Promise.all([
+    const [usersRes, mktRes, matchRes, avRes, ovRes, mbRes] = await Promise.all([
       api('/api/users'),
       api('/api/markets'),
       api('/api/cricket/matches'),
       api('/api/games/aviator/state'),
       api('/api/strategist/overview'),
+      api('/api/cricket/micro-bets').catch(() => ({ bets: [] })),
     ])
     setUser(meRes.user)
     if (meRes.user?.preferredLang && !localStorage.getItem('sb_lang')) {
@@ -87,6 +89,7 @@ export function App() {
     setUsers(usersRes.users || [])
     setMarkets(mktRes.markets || [])
     setMatches(matchRes.matches || [])
+    setMicroBets(mbRes.bets || [])
     setAviatorState(avRes.state)
     setRecentCrashes(avRes.recentCrashes || [])
     setOverview(ovRes)
@@ -166,8 +169,61 @@ export function App() {
   }
 
   async function handleSimBall(matchId, outcome) {
-    await api(`/api/cricket/matches/${matchId}/ball`, { method: 'POST', body: { outcome } })
+    const res = await api(`/api/cricket/matches/${matchId}/ball`, { method: 'POST', body: { outcome } })
+    const uid = authRef.current.userId
+    const mineSettled = (res?.settledMicroBets || []).filter((b) => b.user_id === uid || b.user_id === user?.id)
+    if (mineSettled.length > 0) {
+      const wonSum = mineSettled.reduce((s, b) => s + (b.payout || 0), 0)
+      toast(
+        wonSum > 0
+          ? `Settled ${mineSettled.length} slip(s): Won +Ṁ${Math.round(wonSum)}!`
+          : `Settled ${mineSettled.length} slip(s) • 8% Coinback added`,
+        wonSum === 0
+      )
+    }
     await refreshData()
+  }
+
+  async function handleSimOver(matchId) {
+    const res = await api(`/api/cricket/matches/${matchId}/over`, { method: 'POST' })
+    const uid = authRef.current.userId
+    const mineSettled = (res?.settledMicroBets || []).filter((b) => b.user_id === uid || b.user_id === user?.id)
+    if (mineSettled.length > 0) {
+      const wonSum = mineSettled.reduce((s, b) => s + (b.payout || 0), 0)
+      toast(
+        wonSum > 0
+          ? `Over settled: Won +Ṁ${Math.round(wonSum)}!`
+          : `Over settled • 8% Coinback added`,
+        wonSum === 0
+      )
+    } else {
+      toast('Completed current over')
+    }
+    await refreshData()
+  }
+
+  async function handlePlaceMicroBet({ matchId, scope, targetOver, pick, stake, autoBowl }) {
+    try {
+      const res = await api(`/api/cricket/matches/${matchId}/micro-bet`, {
+        method: 'POST',
+        body: { scope, targetOver, pick, stake, autoBowl },
+      })
+      if (res.user) setUser(res.user)
+      if (autoBowl && res.bowlResult) {
+        const b = res.bet
+        toast(
+          b?.status === 'WON'
+            ? `${res.bowlResult.bowledBall?.label}: WON +Ṁ${Math.round(b.payout)}!`
+            : `${res.bowlResult.bowledBall?.label} • Missed (8% Coinback added)`,
+          b?.status !== 'WON'
+        )
+      } else {
+        toast(`Locked ${scope === 'ball' ? 'Next Ball' : `Over #${targetOver}`}: ${pick} (Ṁ${stake})`)
+      }
+      await refreshData()
+    } catch (err) {
+      toast(err.message, true)
+    }
   }
 
   async function handleQuickExchangeBet({ marketId, outcome, amount, label }) {
@@ -320,10 +376,12 @@ export function App() {
                     match={m}
                     market={matchMarketMap[m.id]}
                     compact
+                    microBets={microBets.filter((b) => b.match_id === m.id)}
                     onSimBall={handleSimBall}
+                    onSimOver={handleSimOver}
                     onOpenBet={(market, outcome) => setBetModal({ market, outcome })}
                     onQuickExchangeBet={handleQuickExchangeBet}
-                    onFancyBet={handleFancyBet}
+                    onPlaceMicroBet={handlePlaceMicroBet}
                   />
                 ))}
               </div>
@@ -359,11 +417,12 @@ export function App() {
                     key={m.id}
                     match={m}
                     market={matchMarketMap[m.id]}
-                    compact
+                    microBets={microBets.filter((b) => b.match_id === m.id)}
                     onSimBall={handleSimBall}
+                    onSimOver={handleSimOver}
                     onOpenBet={(market, outcome) => setBetModal({ market, outcome })}
                     onQuickExchangeBet={handleQuickExchangeBet}
-                    onFancyBet={handleFancyBet}
+                    onPlaceMicroBet={handlePlaceMicroBet}
                   />
                 ))}
               </div>

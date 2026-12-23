@@ -50,6 +50,7 @@ fun ManifoldIndiaApp() {
     var lang by remember { mutableStateOf("en") }
     var user by remember { mutableStateOf<UserProfile?>(null) }
     var matches by remember { mutableStateOf<List<CricketMatch>>(emptyList()) }
+    var microBets by remember { mutableStateOf<List<CricketMicroBet>>(emptyList()) }
     var markets by remember { mutableStateOf<List<MarketItem>>(emptyList()) }
     var rooms by remember { mutableStateOf<List<RoomItem>>(emptyList()) }
     var adminData by remember { mutableStateOf<AdminDashboardData?>(null) }
@@ -63,6 +64,7 @@ fun ManifoldIndiaApp() {
             runCatching {
                 user = api.getMe()
                 matches = api.getMatches()
+                microBets = api.getCricketMicroBets()
                 markets = api.getMarkets()
                 rooms = api.getRooms()
                 spinConfig = api.getSpinConfig(spinMode)
@@ -178,25 +180,34 @@ fun ManifoldIndiaApp() {
                     0, 1 -> MarketsScreen(
                         matches = matches,
                         markets = markets,
+                        microBets = microBets,
                         cricketOnly = tab == 1,
                         onSimBall = { matchId, outcome ->
                             scope.launch {
                                 runCatching { api.simulateBall(matchId, outcome); refreshAll() }
                             }
                         },
-                        onFancyBet = { matchId, fKind, pick, amt ->
-                            runCatching {
-                                val res = api.playCricketFancy(matchId, fKind, pick, amt)
-                                user = user?.copy(balance = res.newBalance)
-                                refreshAll()
-                                val msg = if (res.payout > 0) "Won +Ṁ${res.payout.toInt()} (${res.multiplier}x)" else "Result: ${res.result} • 8% Coinback added"
-                                snackbarHostState.showSnackbar(msg)
-                                msg
-                            }.getOrElse {
-                                val m = it.message ?: "Fancy failed"
-                                snackbarHostState.showSnackbar(m)
-                                m
+                        onSimOver = { matchId ->
+                            scope.launch {
+                                runCatching {
+                                    api.simulateOver(matchId)
+                                    refreshAll()
+                                    snackbarHostState.showSnackbar("Over completed & settled!")
+                                }
                             }
+                        },
+                        onPlaceMicroBet = { matchId, sc, tOver, pick, amt, autoBowl ->
+                            runCatching {
+                                val (bet, bal) = api.placeCricketMicroBet(matchId, sc, tOver, pick, amt, autoBowl)
+                                user = user?.copy(balance = bal)
+                                refreshAll()
+                                val msg = when (bet.status) {
+                                    "WON" -> "WON +Ṁ${bet.payout.toInt()} (${bet.actualOutcome ?: bet.pick})!"
+                                    "LOST" -> "Missed (${bet.actualOutcome ?: bet.pick}) • 8% Coinback added"
+                                    else -> "Locked ${if (sc == "ball") "Next Ball" else "Over #$tOver"}: $pick"
+                                }
+                                snackbarHostState.showSnackbar(msg)
+                            }.onFailure { snackbarHostState.showSnackbar(it.message ?: "Prediction failed") }
                         },
                         onBet = { mkt, outcome, amt ->
                             scope.launch {

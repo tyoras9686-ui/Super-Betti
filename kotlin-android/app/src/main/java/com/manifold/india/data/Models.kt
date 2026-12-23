@@ -65,6 +65,26 @@ data class CricketMatch(
     val crr: Double = 0.0,
     val rrr: Double? = null,
     val recentBalls: List<String> = emptyList(),
+    val innings: Int = 1,
+    val nextBallLabel: String = "0.1",
+    val currentOver: Int = 1,
+    val ballsInOver: Int = 0,
+    val overBalls: List<String> = emptyList(),
+    val currentOverRuns: Int = 0,
+)
+
+data class CricketMicroBet(
+    val id: String,
+    val matchId: String,
+    val scope: String,
+    val targetOver: Int,
+    val targetBall: Int?,
+    val pick: String,
+    val stake: Double,
+    val multiplier: Double,
+    val status: String,
+    val payout: Double,
+    val actualOutcome: String?,
 )
 
 data class RoomPlayRow(

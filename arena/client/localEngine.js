@@ -1,5 +1,14 @@
 import { calculateCpmmPurchase, calculateCpmmSaleProceeds, getCpmmProbability } from '../src/cpmm.mjs'
 import { CARD_GAMES_CATALOG, rollCardGameRound } from '../src/cards.mjs'
+import {
+  buildOverMarketOptions,
+  CRICKET_BALL_OPTIONS,
+  evaluateBallPick,
+  evaluateOverPick,
+  getBallOption,
+  getMatchClock,
+  parseBallTag,
+} from '../src/cricket-micro.mjs'
 import { buildCricketExchangeBook, resolveCricketFancyRound } from '../src/exchange.mjs'
 
 /**
@@ -285,6 +294,7 @@ function createInitialState() {
       { id: 'b2', display_name: 'Ananya Verma', outcome: 'YES', amount: 85, question: 'Share Market: Will NIFTY 50 close above 25,000 this Friday?' },
       { id: 'b3', display_name: 'Karthik Iyer', outcome: 'NO', amount: 60, question: 'RCB vs KKR LIVE: Will RCB score 200+ runs in 1st innings?' },
     ],
+    cricketMicroBets: [],
     gameRounds: [],
     config: { spin_house_edge: '0.04', aviator_house_edge: '0.03' },
     calibration: [
@@ -305,6 +315,7 @@ class LocalBrowserEngine {
       }
     })()
     this.db = saved && saved.markets ? saved : createInitialState()
+    if (!Array.isArray(this.db.cricketMicroBets)) this.db.cricketMicroBets = []
     if (!this.db.users.some((u) => u.id === 'player-you')) {
       this.db.users.unshift({
         id: 'player-you',
@@ -551,21 +562,89 @@ class LocalBrowserEngine {
     }
   }
 
+  settleLocalMicroBet(bet, won, actualOutcome, isVoid = false, now = Date.now()) {
+    const payout = isVoid ? bet.stake : won ? Math.min(25000, Math.round(bet.stake * bet.multiplier * 100) / 100) : 0
+    bet.status = isVoid ? 'VOID' : won ? 'WON' : 'LOST'
+    bet.payout = payout
+    bet.actual_outcome = actualOutcome
+    bet.settled_at = now
+    const u = this.getUser(bet.user_id)
+    if (u) {
+      if (payout > 0) {
+        u.balance += payout
+        if (!isVoid) u.totalWon = (u.totalWon || 0) + payout
+      }
+      if (!isVoid && !won) {
+        u.winStreak = 0
+        u.cashbackVault = Math.round(((u.cashbackVault || 0) + bet.stake * 0.08) * 100) / 100
+      } else if (won) {
+        u.winStreak = (u.winStreak || 0) + 1
+      }
+    }
+    return bet
+  }
+
   advanceBall(matchId, forced) {
     const m = this.db.matches.find((x) => x.id === matchId)
     if (!m || m.status !== 'LIVE') return null
-    const runs = forced === 'SIX' ? 6 : forced === 'WICKET' ? 0 : [0, 1, 1, 2, 4, 6][Math.floor(Math.random() * 6)]
-    const wkt = forced === 'WICKET' ? 1 : 0
+    const now = Date.now()
+    const runs =
+      forced === 'SIX'
+        ? 6
+        : forced === 'FOUR'
+        ? 4
+        : forced === 'DOT'
+        ? 0
+        : forced === 'WICKET'
+        ? 0
+        : [0, 0, 1, 1, 2, 4, 6][Math.floor(Math.random() * 7)]
+    const wkt = forced === 'WICKET' ? 1 : forced ? 0 : Math.random() < 0.048 ? 1 : 0
     const tag = wkt ? 'W' : runs === 0 ? '•' : String(runs)
+    const actualLabel = wkt ? 'Wicket (W)' : runs === 0 ? 'Dot (0)' : `${runs} run${runs > 1 ? 's' : ''}`
+
+    const innings = m.innings === 2 ? 2 : 1
+    const bowledBallIdx = innings === 1 ? m.balls_a : m.balls_b
+    const finishedOverNum = Math.floor(bowledBallIdx / 6) + 1
+
     m.recentBalls = [...(m.recentBalls || ['1', '4', '•', '6', '2', '1']), tag].slice(-6)
+    m.overBalls = [...(m.overBalls || []), tag]
+    if (!Array.isArray(m.overHistory)) m.overHistory = []
+
+    const settledMicroBets = []
+    for (const b of this.db.cricketMicroBets.filter(
+      (x) => x.match_id === matchId && x.scope === 'ball' && x.innings === innings && x.target_ball === bowledBallIdx && x.status === 'PENDING'
+    )) {
+      const won = evaluateBallPick(b.pick, { runs, isWicket: Boolean(wkt) })
+      settledMicroBets.push(this.settleLocalMicroBet(b, won, `${Math.floor(bowledBallIdx / 6)}.${(bowledBallIdx % 6) + 1} ov: ${actualLabel}`, false, now))
+    }
+
     if (m.innings === 1) {
       m.balls_a += 1
       m.score_a += runs
       m.wickets_a = Math.min(10, m.wickets_a + wkt)
       m.last_ball_event = `${Math.floor(m.balls_a / 6)}.${m.balls_a % 6} ov (${m.team_a_short}): ${wkt ? 'WICKET!' : runs === 6 ? 'SIX!' : runs === 4 ? 'FOUR!' : `${runs} run(s)`} [${m.score_a}/${m.wickets_a}]`
-      if (m.balls_a >= 120 || m.wickets_a >= 10) {
+      const ended = m.balls_a >= 120 || m.wickets_a >= 10
+      if (m.balls_a % 6 === 0 || ended) {
+        const parsed = m.overBalls.map(parseBallTag)
+        const totalRuns = parsed.reduce((s, x) => s + x.runs, 0)
+        const wkts = parsed.filter((x) => x.isWicket).length
+        const boundaries = parsed.filter((x) => x.isBoundary).length
+        m.overHistory = [{ innings: 1, over: finishedOverNum, runs: totalRuns, wickets: wkts, boundaries, balls: m.overBalls }, ...m.overHistory].slice(0, 24)
+        m.overBalls = []
+        for (const ob of this.db.cricketMicroBets.filter(
+          (x) => x.match_id === matchId && x.scope === 'over' && x.innings === 1 && x.target_over === finishedOverNum && x.status === 'PENDING'
+        )) {
+          const won = evaluateOverPick(ob.pick, { totalRuns, wickets: wkts, boundaries })
+          settledMicroBets.push(this.settleLocalMicroBet(ob, won, `Ov ${finishedOverNum}: ${totalRuns} runs, ${wkts} wkt`, false, now))
+        }
+      }
+      if (ended) {
         m.innings = 2
+        m.batting_team = m.team_b_short
         m.target = m.score_a + 1
+        for (const ub of this.db.cricketMicroBets.filter((x) => x.match_id === matchId && x.innings === 1 && x.status === 'PENDING')) {
+          settledMicroBets.push(this.settleLocalMicroBet(ub, false, 'Innings ended early', true, now))
+        }
       }
     } else {
       m.balls_b += 1
@@ -574,13 +653,49 @@ class LocalBrowserEngine {
       const need = Math.max(0, (m.target || m.score_a + 1) - m.score_b)
       m.fair_win_prob_a = Math.max(0.05, Math.min(0.95, 1 - (m.score_b / Math.max(1, m.target || 180)) * 0.85))
       m.last_ball_event = `${Math.floor(m.balls_b / 6)}.${m.balls_b % 6} ov (${m.team_b_short}): ${wkt ? 'WICKET!' : runs === 6 ? 'SIX!' : runs === 4 ? 'FOUR!' : `${runs} run(s)`} [Need ${need}]`
-      if (need === 0 || m.balls_b >= 120 || m.wickets_b >= 10) {
+      const finished = need === 0 || m.balls_b >= 120 || m.wickets_b >= 10
+      if (m.balls_b % 6 === 0 || finished) {
+        const parsed = m.overBalls.map(parseBallTag)
+        const totalRuns = parsed.reduce((s, x) => s + x.runs, 0)
+        const wkts = parsed.filter((x) => x.isWicket).length
+        const boundaries = parsed.filter((x) => x.isBoundary).length
+        m.overHistory = [{ innings: 2, over: finishedOverNum, runs: totalRuns, wickets: wkts, boundaries, balls: m.overBalls }, ...m.overHistory].slice(0, 24)
+        m.overBalls = []
+        for (const ob of this.db.cricketMicroBets.filter(
+          (x) => x.match_id === matchId && x.scope === 'over' && x.innings === 2 && x.target_over === finishedOverNum && x.status === 'PENDING'
+        )) {
+          const won = evaluateOverPick(ob.pick, { totalRuns, wickets: wkts, boundaries })
+          settledMicroBets.push(this.settleLocalMicroBet(ob, won, `Ov ${finishedOverNum}: ${totalRuns} runs, ${wkts} wkt`, false, now))
+        }
+      }
+      if (finished) {
         m.status = 'FINISHED'
+        for (const ub of this.db.cricketMicroBets.filter((x) => x.match_id === matchId && x.status === 'PENDING')) {
+          settledMicroBets.push(this.settleLocalMicroBet(ub, false, 'Match finished early', true, now))
+        }
       }
     }
     this.save()
-    this.emit('cricket:update', m)
-    return { match: m }
+    this.emit('cricket:update', { match: m, settledMicroBets })
+    return { match: m, bowledBall: { innings, over: finishedOverNum, ballIndex: bowledBallIdx, tag, runs, isWicket: Boolean(wkt), label: actualLabel }, settledMicroBets }
+  }
+
+  advanceOver(matchId) {
+    const initial = this.db.matches.find((x) => x.id === matchId)
+    if (!initial || initial.status !== 'LIVE') return null
+    const startInnings = initial.innings
+    const startBalls = startInnings === 1 ? initial.balls_a : initial.balls_b
+    const ballsNeeded = 6 - (startBalls % 6)
+    const settledMicroBets = []
+    let last = null
+    for (let i = 0; i < ballsNeeded; i++) {
+      const res = this.advanceBall(matchId, null)
+      if (!res) break
+      last = res
+      if (res.settledMicroBets?.length) settledMicroBets.push(...res.settledMicroBets)
+      if (res.match.status !== 'LIVE' || res.match.innings !== startInnings) break
+    }
+    return last ? { match: last.match, settledMicroBets } : null
   }
 
   betMarket(userId, marketId, outcome, amount) {
@@ -894,9 +1009,88 @@ class LocalBrowserEngine {
           const linked = this.db.markets.find((mk) => mk.matchId === m.id && mk.slug?.includes('winner')) ||
             this.db.markets.find((mk) => mk.matchId === m.id) || null
           const exchangeBook = buildCricketExchangeBook(m, linked)
-          return { ...m, recentBalls: m.recentBalls || ['1', '4', '•', '6', '2', '1'], crr, rrr, projectedScore, exchangeBook }
+          const clock = getMatchClock(m)
+          const currentOverMarkets = buildOverMarketOptions(m, clock.canBetCurrentOver ? clock.currentOver : clock.nextOver)
+          const nextOverMarkets = clock.canBetNextOver ? buildOverMarketOptions(m, clock.nextOver) : null
+          return {
+            ...m,
+            recentBalls: m.recentBalls || ['1', '4', '•', '6', '2', '1'],
+            crr,
+            rrr,
+            projectedScore,
+            exchangeBook,
+            clock,
+            ballOptions: CRICKET_BALL_OPTIONS,
+            currentOverMarkets,
+            nextOverMarkets,
+          }
         }),
       }
+    }
+    if (path.startsWith('/api/cricket/micro-bets')) {
+      const u = new URL('http://x' + path)
+      const matchId = u.searchParams.get('matchId')
+      return {
+        bets: this.db.cricketMicroBets.filter((b) => b.user_id === user.id && (!matchId || b.match_id === matchId)).slice(0, 30),
+      }
+    }
+    if (path.startsWith('/api/cricket/matches/') && path.endsWith('/over') && method === 'POST') {
+      const matchId = path.split('/')[4]
+      return this.advanceOver(matchId)
+    }
+    if (path.startsWith('/api/cricket/matches/') && path.endsWith('/micro-bet') && method === 'POST') {
+      const matchId = path.split('/')[4]
+      const m = this.db.matches.find((x) => x.id === matchId)
+      if (!m || m.status !== 'LIVE') throw new Error('Match is not LIVE')
+      const stake = Math.round(Number(body.stake || 50) * 100) / 100
+      if (!Number.isFinite(stake) || stake < 10 || stake > 5000) throw new Error('Stake must be 10..5000 CC')
+      if (user.balance < stake) throw new Error('Insufficient Curiosity Coins')
+      const clock = getMatchClock(m)
+      const scope = body.scope === 'over' ? 'over' : 'ball'
+      let targetOver = clock.currentOver
+      let targetBall = null
+      let mult = 1.92
+      if (scope === 'ball') {
+        const opt = getBallOption(body.pick)
+        if (!opt) throw new Error('Invalid ball prediction')
+        targetBall = clock.targetBallIndex
+        mult = opt.mult
+      } else {
+        const board = buildOverMarketOptions(m, body.targetOver != null ? Number(body.targetOver) : null)
+        if (board.targetOver === clock.currentOver && !clock.canBetCurrentOver) {
+          throw new Error(`Over ${clock.currentOver} already has ${clock.ballsInCurrentOver}/6 balls bowled; pick Over ${clock.nextOver}`)
+        }
+        const opt = board.options.find((o) => o.pick === body.pick && o.enabled)
+        if (!opt) throw new Error('Selected over pick unavailable')
+        targetOver = board.targetOver
+        mult = opt.mult
+      }
+      user.balance -= stake
+      user.totalWagered = (user.totalWagered || 0) + stake
+      const bet = {
+        id: `cmb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        match_id: matchId,
+        user_id: user.id,
+        scope,
+        innings: clock.innings,
+        target_over: targetOver,
+        target_ball: targetBall,
+        pick: body.pick,
+        stake,
+        multiplier: mult,
+        status: 'PENDING',
+        payout: 0,
+        actual_outcome: null,
+        created_at: Date.now(),
+      }
+      this.db.cricketMicroBets.unshift(bet)
+      let bowlResult = null
+      if (body.autoBowl && scope === 'ball') {
+        bowlResult = this.advanceBall(matchId, null)
+      } else {
+        this.save()
+      }
+      return { bet, bowlResult, user }
     }
     if (path.startsWith('/api/cricket/matches/') && path.endsWith('/book')) {
       const matchId = path.split('/')[4]

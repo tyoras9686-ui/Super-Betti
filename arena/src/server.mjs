@@ -20,7 +20,10 @@ import { BotWorkerService } from './bots.mjs'
 import { CARD_GAMES_CATALOG, rollCardGameRound } from './cards.mjs'
 import {
   advanceCricketBall,
+  advanceCricketOver,
   listCricketMatches,
+  listCricketMicroBets,
+  placeCricketMicroBet,
   spawnFreshLiveCricketMatch,
 } from './cricket.mjs'
 import { createDatabase, hashApiKey, seedDatabase, withTransaction } from './db.mjs'
@@ -656,6 +659,58 @@ export function createArenaApp({
     if (!result) return res.status(404).json({ error: 'Live cricket match not found' })
     broadcast('cricket:update', result)
     res.json(result)
+  })
+
+  app.post('/api/cricket/matches/:id/over', (req, res) => {
+    const result = advanceCricketOver(db, req.params.id)
+    if (!result) return res.status(404).json({ error: 'Live cricket match not found' })
+    broadcast('cricket:update', result)
+    res.json(result)
+  })
+
+  app.get('/api/cricket/micro-bets', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const matchId = req.query.matchId ? String(req.query.matchId) : null
+    res.json({ bets: listCricketMicroBets(db, user.id, matchId) })
+  })
+
+  app.post('/api/cricket/matches/:id/micro-bet', (req, res) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const { scope = 'ball', targetOver = null, pick, stake = 50, autoBowl = false } = req.body || {}
+    try {
+      const placed = placeCricketMicroBet(db, {
+        userId: user.id,
+        matchId: req.params.id,
+        scope,
+        targetOver,
+        pick,
+        stake,
+      })
+
+      let bowlResult = null
+      let updatedBet = placed.bet
+      let updatedUser = placed.userRow
+
+      if (autoBowl && scope === 'ball') {
+        bowlResult = advanceCricketBall(db, req.params.id, null)
+        if (bowlResult) {
+          broadcast('cricket:update', bowlResult)
+          const matchSettled = bowlResult.settledMicroBets?.find((s) => s.id === placed.bet.id)
+          if (matchSettled) updatedBet = matchSettled
+          updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id)
+        }
+      }
+
+      res.status(201).json({
+        bet: updatedBet,
+        bowlResult,
+        user: formatPublicUser(updatedUser),
+      })
+    } catch (err) {
+      res.status(400).json({ error: err.message })
+    }
   })
 
   app.post('/api/cricket/matches/spawn', (_req, res) => {

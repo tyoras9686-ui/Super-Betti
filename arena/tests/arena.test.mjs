@@ -19,6 +19,7 @@ import {
   evaluateTeenpattiHand,
   rollCardGameRound,
 } from '../src/cards.mjs'
+import { evaluateBallPick, evaluateOverPick } from '../src/cricket-micro.mjs'
 import { createArenaApp } from '../src/server.mjs'
 
 async function startTestServer() {
@@ -496,9 +497,74 @@ test('End-to-end HTTP API: Cricket, No-Politics guard, Spin, Aviator, Mines, Bot
     const cardsHist = await req('/api/games/cards/history?gameType=teenpatti')
     assert.equal(cardsHist.status, 200)
     assert.ok(cardsHist.data.recentRounds.length >= 1)
+
+    // 17. Stateful Cricket Per-Ball & Per-Over Predictions (Lock -> Bowl -> Auto-Settle)
+    const liveMatch = mList.data.matches.find((m) => m.status === 'LIVE')
+    assert.ok(liveMatch && liveMatch.clock && Array.isArray(liveMatch.ballOptions))
+
+    const ballBet = await req(`/api/cricket/matches/${liveMatch.id}/micro-bet`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bioLogin.data.token}` },
+      body: { scope: 'ball', pick: 'FOUR', stake: 50, autoBowl: false },
+    })
+    assert.equal(ballBet.status, 201)
+    assert.equal(ballBet.data.bet.status, 'PENDING')
+
+    const bowledFour = await req(`/api/cricket/matches/${liveMatch.id}/ball`, {
+      method: 'POST',
+      body: { outcome: 'FOUR' },
+    })
+    assert.equal(bowledFour.status, 200)
+    const settledFour = bowledFour.data.settledMicroBets.find((b) => b.id === ballBet.data.bet.id)
+    assert.ok(settledFour)
+    assert.equal(settledFour.status, 'WON')
+    assert.equal(settledFour.payout, 340) // 50 * 6.8x
+
+    // Lock Per-Over bet -> Complete Over via /over -> Auto-settles cleanly
+    const mAfter = await req('/api/cricket/matches')
+    const curM = mAfter.data.matches.find((m) => m.id === liveMatch.id)
+    const targetOv = curM.currentOverMarkets.targetOver
+
+    const overBet = await req(`/api/cricket/matches/${liveMatch.id}/micro-bet`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bioLogin.data.token}` },
+      body: { scope: 'over', targetOver: targetOv, pick: 'OVER_EVEN', stake: 40 },
+    })
+    assert.equal(overBet.status, 201)
+    assert.equal(overBet.data.bet.status, 'PENDING')
+
+    const overDone = await req(`/api/cricket/matches/${liveMatch.id}/over`, { method: 'POST' })
+    assert.equal(overDone.status, 200)
+    const settledOv = overDone.data.settledMicroBets.find((b) => b.id === overBet.data.bet.id)
+    assert.ok(settledOv && ['WON', 'LOST', 'VOID'].includes(settledOv.status))
+
+    // 1-tap Bet & Bowl
+    const instantBall = await req(`/api/cricket/matches/${liveMatch.id}/micro-bet`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bioLogin.data.token}` },
+      body: { scope: 'ball', pick: 'DOT', stake: 25, autoBowl: true },
+    })
+    assert.equal(instantBall.status, 201)
+    assert.ok(['WON', 'LOST'].includes(instantBall.data.bet.status))
   } finally {
     await srv.close()
   }
+})
+
+test('Cricket Per-Ball & Per-Over evaluators score exact deliveries & over brackets', () => {
+  assert.equal(evaluateBallPick('DOT', { runs: 0, isWicket: false }), true)
+  assert.equal(evaluateBallPick('DOT', { runs: 0, isWicket: true }), false)
+  assert.equal(evaluateBallPick('BOUNDARY', { runs: 6, isWicket: false }), true)
+  assert.equal(evaluateBallPick('WICKET', { runs: 0, isWicket: true }), true)
+  assert.equal(evaluateBallPick('ODD', { runs: 1, isWicket: false }), true)
+  assert.equal(evaluateBallPick('EVEN', { runs: 4, isWicket: false }), true)
+
+  assert.equal(evaluateOverPick('OVER_LOW_6', { totalRuns: 6, wickets: 0, boundaries: 0 }), true)
+  assert.equal(evaluateOverPick('OVER_MID_7_10', { totalRuns: 9, wickets: 1, boundaries: 1 }), true)
+  assert.equal(evaluateOverPick('OVER_HIGH_11', { totalRuns: 14, wickets: 0, boundaries: 2 }), true)
+  assert.equal(evaluateOverPick('OVER_LINE_YES_8', { totalRuns: 8, wickets: 0, boundaries: 1 }), true)
+  assert.equal(evaluateOverPick('OVER_LINE_NO_8', { totalRuns: 7, wickets: 0, boundaries: 1 }), true)
+  assert.equal(evaluateOverPick('OVER_WICKET_YES', { totalRuns: 5, wickets: 1, boundaries: 0 }), true)
 })
 
 test('Teenpatti 3-card evaluator ranks Trail > Pure Sequence > Sequence > Color > Pair > High Card', () => {

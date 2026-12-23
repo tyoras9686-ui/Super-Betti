@@ -191,6 +191,24 @@ export function createDatabase(dbPath = path.join(process.cwd(), 'data', 'arena.
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS cricket_micro_bets (
+      id TEXT PRIMARY KEY,
+      match_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      scope TEXT NOT NULL, -- ball | over
+      innings INTEGER NOT NULL,
+      target_over INTEGER NOT NULL,
+      target_ball INTEGER,
+      pick TEXT NOT NULL,
+      stake REAL NOT NULL,
+      multiplier REAL NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING', -- PENDING | WON | LOST | VOID
+      payout REAL NOT NULL DEFAULT 0,
+      actual_outcome TEXT,
+      created_at INTEGER NOT NULL,
+      settled_at INTEGER
+    );
   `)
 
   // Safe migrations for pre-existing local SQLite databases
@@ -216,8 +234,13 @@ export function createDatabase(dbPath = path.join(process.cwd(), 'data', 'arena.
   }
 
   const matchCols = new Set(db.prepare('PRAGMA table_info(cricket_matches)').all().map((r) => r.name))
-  if (!matchCols.has('recent_balls_json')) {
-    db.exec("ALTER TABLE cricket_matches ADD COLUMN recent_balls_json TEXT NOT NULL DEFAULT '[\"1\",\"4\",\"•\",\"6\",\"2\",\"1\"]'")
+  const matchMigrations = [
+    ['recent_balls_json', "ALTER TABLE cricket_matches ADD COLUMN recent_balls_json TEXT NOT NULL DEFAULT '[\"1\",\"4\",\"•\",\"6\",\"2\",\"1\"]'"],
+    ['over_balls_json', "ALTER TABLE cricket_matches ADD COLUMN over_balls_json TEXT NOT NULL DEFAULT '[]'"],
+    ['over_summary_json', "ALTER TABLE cricket_matches ADD COLUMN over_summary_json TEXT NOT NULL DEFAULT '[]'"],
+  ]
+  for (const [col, sql] of matchMigrations) {
+    if (!matchCols.has(col)) db.exec(sql)
   }
 
   const roomCols = new Set(db.prepare('PRAGMA table_info(rooms)').all().map((r) => r.name))
@@ -235,15 +258,36 @@ export function createDatabase(dbPath = path.join(process.cwd(), 'data', 'arena.
   return db
 }
 
+const txDepths = new WeakMap()
+
 export function withTransaction(db, fn) {
-  db.exec('BEGIN IMMEDIATE')
+  const depth = txDepths.get(db) || 0
+  txDepths.set(db, depth + 1)
+  const spName = `sp_${depth}`
+  if (depth === 0) {
+    db.exec('BEGIN IMMEDIATE')
+  } else {
+    db.exec(`SAVEPOINT ${spName}`)
+  }
   try {
     const result = fn()
-    db.exec('COMMIT')
+    if (depth === 0) {
+      db.exec('COMMIT')
+    } else {
+      db.exec(`RELEASE ${spName}`)
+    }
     return result
   } catch (err) {
-    db.exec('ROLLBACK')
+    if (depth === 0) {
+      db.exec('ROLLBACK')
+    } else {
+      db.exec(`ROLLBACK TO ${spName}`)
+      db.exec(`RELEASE ${spName}`)
+    }
     throw err
+  } finally {
+    if (depth === 0) txDepths.delete(db)
+    else txDepths.set(db, depth)
   }
 }
 
